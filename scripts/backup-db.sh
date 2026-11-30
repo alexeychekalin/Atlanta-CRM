@@ -45,28 +45,6 @@ done
 
 [ -f "$ENV_FILE" ] || err "нет $ENV_FILE — укажите DATABASE_URL в server/.env"
 
-# Место проверяем ДО дампа: на забитом разделе pg_dump допишет файл до конца
-# и добьёт Postgres — тот не сможет писать WAL и уйдёт в recovery.
-# Нужен запас под дамп (примерно равен базе) и под архив uploads.
-mkdir -p "$OUT_DIR" 2>/dev/null || err "нет каталога $OUT_DIR"
-AVAIL_MB="$(df -Pm "$OUT_DIR" 2>/dev/null | awk 'NR==2 {print $4}')"
-DB_SIZE_MB=0
-if command -v psql >/dev/null 2>&1; then
-  DB_SIZE_MB="$(psql "$DB_URL" -tAc 'SELECT pg_database_size(current_database())/1048576' 2>/dev/null | tr -d ' ')"
-fi
-case "$DB_SIZE_MB" in ''|*[!0-9]*) DB_SIZE_MB=0 ;; esac
-NEED_MB=$(( DB_SIZE_MB * 2 + 64 ))
-[ "$WITH_UPLOADS" = "1" ] && NEED_MB=$(( NEED_MB + $(du -sm "$APP_DIR/server/uploads" 2>/dev/null | cut -f1 || echo 0) ))
-case "$AVAIL_MB" in
-  ''|*[!0-9]*) AVAIL_MB=0 ;;
-esac
-if [ "$AVAIL_MB" -lt "$NEED_MB" ]; then
-  err "мало места в $OUT_DIR: свободно ${AVAIL_MB} МБ, нужно около ${NEED_MB} МБ.
-    Бэкап не начат — иначе диск кончится и Postgres упадёт.
-    Освободите место или укажите другой каталог: --dir /mnt/backups"
-fi
-log "Места хватает: свободно ${AVAIL_MB} МБ, нужно около ${NEED_MB} МБ"
-
 # DATABASE_URL берём из server/.env: тем же адресом пользуется CRM.
 DB_URL="$(grep -E '^DATABASE_URL=' "$ENV_FILE" | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'" | xargs)"
 [ -n "$DB_URL" ] || err "в $ENV_FILE нет DATABASE_URL"
@@ -104,6 +82,37 @@ parse_url() {
   if [ -z "$DB_HOST" ]; then DB_HOST=localhost; fi
 }
 parse_url "$DB_URL"
+
+# Место проверяем ДО дампа: на забитом разделе pg_dump допишет файл до конца
+# и добьёт Postgres — тот не сможет писать WAL и уйдёт в recovery.
+# Нужен запас под дамп (примерно равен базе) и под архив uploads.
+mkdir -p "$OUT_DIR" 2>/dev/null || err "нет каталога $OUT_DIR"
+AVAIL_MB="$(df -Pm "$OUT_DIR" 2>/dev/null | awk 'NR==2 {print $4}')"
+DB_SIZE_MB=0
+if command -v psql >/dev/null 2>&1; then
+  # set -e: недоступная база не должна ронять скрипт — размер необязателен
+  DB_SIZE_MB="$(psql "$DB_URL" -tAc 'SELECT pg_database_size(current_database())/1048576' 2>/dev/null | tr -d ' ' || true)"
+fi
+case "$DB_SIZE_MB" in ''|*[!0-9]*) DB_SIZE_MB=0 ;; esac
+NEED_MB=$(( DB_SIZE_MB * 2 + 64 ))
+if [ "$WITH_UPLOADS" = "1" ]; then
+  UPLOADS_MB="$(du -sm "$APP_DIR/server/uploads" 2>/dev/null | cut -f1 || true)"
+  case "$UPLOADS_MB" in ''|*[!0-9]*) UPLOADS_MB=0 ;; esac
+  NEED_MB=$(( NEED_MB + UPLOADS_MB ))
+fi
+# df недоступен/каталог на другой ФС — не блокируем бэкап из-за неудачного замера
+if ! AVAIL_MB="$(df -Pm "$OUT_DIR" 2>/dev/null | awk 'NR==2 {print $4}')"; then
+  AVAIL_MB=""
+fi
+case "$AVAIL_MB" in
+  ''|*[!0-9]*) AVAIL_MB=""; warn "не удалось замерить свободное место в $OUT_DIR — проверка пропущена" ;;
+esac
+if [ -n "$AVAIL_MB" ] && [ "$AVAIL_MB" -lt "$NEED_MB" ]; then
+  err "мало места в $OUT_DIR: свободно ${AVAIL_MB} МБ, нужно около ${NEED_MB} МБ.
+    Бэкап не начат — иначе диск кончится и Postgres упадёт.
+    Освободите место или укажите другой каталог: --dir /mnt/backups"
+fi
+[ -n "$AVAIL_MB" ] && log "Места хватает: свободно ${AVAIL_MB} МБ, нужно около ${NEED_MB} МБ"
 
 command -v pg_dump >/dev/null 2>&1 || err "нет pg_dump. Установите: sudo apt install postgresql-client"
 
