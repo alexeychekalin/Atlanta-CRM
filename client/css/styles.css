@@ -2952,6 +2952,83 @@ input.search-clear-host,
 }
 
 /* =============================================
+   COMPONENTS CATALOG — шапка
+   ============================================= */
+/* Раньше фильтры каталога были одной flex-строкой с inline-style:
+   на телефоне поиск, два селекта, две иконки вида и «+ Новый» вставали
+   в шесть рядов и съедали весь первый экран. Здесь — сетка из трёх зон:
+   поиск, ряд контролов, чипсы одной прокручиваемой строкой. */
+.comp-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.comp-toolbar__search { min-width: 0; }
+
+.comp-toolbar__row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.comp-toolbar__row .filter-select {
+  padding: 8px 30px 8px 10px;
+  font-size: 0.82rem;
+  min-width: 0;
+}
+
+.comp-toolbar__sort { flex: 0 1 130px; }
+.comp-toolbar__cats { flex: 1 1 150px; }
+
+.comp-viewmode {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.comp-viewmode .btn-icon { padding: 6px; }
+
+/* Счётчик найденного — текстом в ряду, а не отдельной строкой */
+.comp-toolbar__count {
+  flex: 1 1 auto;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comp-toolbar__add {
+  flex: none;
+  padding: 8px 14px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+
+/* Чипсы категорий: одна строка с прокруткой — 15 категорий внахлёст
+   занимали полторы сотни пикселей по высоте */
+.comp-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.comp-chips::-webkit-scrollbar { display: none; }
+
+.comp-chips .chip-filter {
+  flex: none;
+  padding: 4px 12px;
+  font-size: 0.78rem;
+}
+
+/* =============================================
    SUMMARY TILES (плотные цифры: отчёты, дашборд)
    ============================================= */
 /* 4 крупные KPI-карточки занимали пол-экрана и дублировали суммы.
@@ -4260,6 +4337,36 @@ input.search-clear-host,
 
   .report-row {
     padding: 9px 10px;
+  }
+
+  /* === Каталог компонентов на телефоне === */
+  /* Три ряда вместо шести: поиск / сортировка + категория + вид /
+     счётчик + «Новый». Чипсы — одна прокручиваемая строка. */
+  .comp-toolbar__row {
+    gap: 6px;
+  }
+
+  /* счётчик и «+ Новый» — одной строкой: счётчик слева, кнопка справа */
+  .comp-toolbar__count {
+    order: 10;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .comp-toolbar__add {
+    order: 11;
+    flex: 0 0 auto;
+    min-height: 38px;
+    padding: 8px 16px;
+  }
+
+  .comp-toolbar__sort { flex: 0 1 112px; }
+  .comp-toolbar__cats { flex: 1 1 120px; }
+  .comp-viewmode .btn-icon { padding: 6px; }
+
+  .comp-chips {
+    margin: 0 -8px;
+    padding: 0 8px 4px;
   }
 
   /* === Плотные цифры на телефоне === */

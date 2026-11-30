@@ -24,34 +24,38 @@ const ComponentsCatalogPage = {
         <button class="tab-btn" data-tab="categories" onclick="ComponentsCatalogPage.switchTab('categories')">Категории</button>
       </div>
       <div id="tab-components" class="tab-content active">
-        <div class="toolbar" style="flex-wrap:wrap;gap:8px">
-          <div class="search-input" style="flex:1;min-width:200px">
-            <input type="text" id="comp-search" placeholder="Поиск по артикулу, названию или модификации..." title="Ищет по артикулу и названию изделия, а также по коду, названию и полному артикулу модификации">
+        <!-- Шапка каталога: на телефоне три ряда (поиск / сортировка с видом
+             и «Новый» / категории), а не шесть, как раньше. Раньше поиск,
+             два селекта, две иконки вида, кнопка, чипсы и счётчик съедали
+             весь первый экран — до товаров было не долистать. -->
+        <div class="comp-toolbar">
+          <div class="search-input comp-toolbar__search">
+            <input type="text" id="comp-search" placeholder="Артикул, название..." title="Ищет по артикулу и названию изделия, а также по коду, названию и полному артикулу модификации">
           </div>
-          <div class="filter-group" style="display:flex;gap:8px;align-items:center">
-            <select class="filter-select" id="comp-category-filter">
-              <option value="">Все категории</option>
-            </select>
-            <select class="filter-select" id="comp-sort" style="width:auto">
+          <div class="comp-toolbar__row">
+            <select class="filter-select comp-toolbar__sort" id="comp-sort">
               <option value="name">По названию</option>
               <option value="price_asc">Цена ↑</option>
               <option value="price_desc">Цена ↓</option>
               <option value="article">По артикулу</option>
             </select>
+            <select class="filter-select comp-toolbar__cats" id="comp-category-filter" title="Категория">
+              <option value="">Все категории</option>
+            </select>
+            <div class="comp-viewmode">
+              <button class="btn btn-icon ${this.viewMode === 'grid' ? 'btn-primary' : 'btn-secondary'}" onclick="ComponentsCatalogPage.setViewMode('grid')" title="Витрина" aria-label="Витрина">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+              </button>
+              <button class="btn btn-icon ${this.viewMode === 'table' ? 'btn-primary' : 'btn-secondary'}" onclick="ComponentsCatalogPage.setViewMode('table')" title="Таблица" aria-label="Таблица">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+              </button>
+            </div>
+            <span class="comp-toolbar__count" id="comp-count"></span>
+            ${API.can('components', 'edit') ? '<button class="btn btn-primary comp-toolbar__add" onclick="ComponentsCatalogPage.openComponentModal()">+ Новый</button>' : ''}
           </div>
-          <div style="display:flex;gap:4px">
-            <button class="btn btn-icon ${this.viewMode === 'grid' ? 'btn-primary' : 'btn-secondary'}" onclick="ComponentsCatalogPage.setViewMode('grid')" title="Витрина">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
-            </button>
-            <button class="btn btn-icon ${this.viewMode === 'table' ? 'btn-primary' : 'btn-secondary'}" onclick="ComponentsCatalogPage.setViewMode('table')" title="Таблица">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-            </button>
-          </div>
-          ${API.can('components', 'edit') ? '<button class="btn btn-primary" onclick="ComponentsCatalogPage.openComponentModal()">+ Новый</button>' : ''}
+          <!-- Чипсы категорий: одна строка с горизонтальной прокруткой -->
+          <div id="comp-category-chips" class="comp-chips"></div>
         </div>
-        <!-- Чипсы категорий -->
-        <div id="comp-category-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px"></div>
-        <div id="comp-count" style="font-size:0.82rem;color:var(--text-muted);margin-bottom:12px"></div>
         <div id="components-table">${Table.loading()}</div>
       </div>
       <div id="tab-categories" class="tab-content" style="display:none">
