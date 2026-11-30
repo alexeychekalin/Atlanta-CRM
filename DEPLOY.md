@@ -659,9 +659,19 @@ npm run db:export-site      # фото + ссылки ГИСП из карточ
 npm run db:export-images -- --prune   # только фото
 ```
 
-После выгрузки `catalog.json` меняется в рабочем дереве — это нормально: файл
-отслеживается git, и `git reset --hard` вернёт его к версии из репозитория (снимки из
-базы при этом не потеряются, повторная выгрузка их вернёт).
+После выгрузки `catalog.json` меняется в рабочем дереве. Файл отслеживается git,
+поэтому это ломало обновление: `git pull` отвечал
+
+```
+error: Your local changes to the following files would be overwritten by merge:
+        server/src/db/catalog/catalog.json
+```
+
+Теперь `update.sh` возвращает его к версии репозитория сам (шаг 5.1, после сборки
+сайта), и pull проходит. Снимки не теряются: они лежат в `server/uploads` и в базе,
+выгрузка повторяется при каждом запуске. Оставить правки в файле можно флагом
+`KEEP_SERVER_CATALOG=1`, но тогда перед следующим `git pull` понадобится
+`git checkout -- server/src/db/catalog/catalog.json`.
 
 **Если `sudo: ./update.sh: command not found`, а файл на месте** — у скрипта нет права на
 исполнение. В коммитах до 09.11.2026 `update.sh` лежал в git с режимом `644`, поэтому после
@@ -737,6 +747,34 @@ sudo systemctl restart atlanta-crm
 Сайт статический и сам не пересобирается: изменения в каталоге и текстах появляются
 только после повторной публикации. Фото и ссылки на ГИСП, добавленные в карточках CRM,
 сначала переносятся в каталог (`npm run db:export-site` — фото + ГИСП), потом собирается сайт.
+
+### `git pull`: «Your local changes … catalog.json would be overwritten»
+
+Это не ваша правка. `update.sh` (шаг выгрузки фото) переписывает
+`server/src/db/catalog/catalog.json` — файл отслеживается git, поэтому после
+каждого обновления он «грязный» и следующий pull упирается в него.
+
+Терять нечего: и входящая версия (с новыми исполнениями), и серверная (со
+снимками из карточек) собраны из одного — база плюс `catalog/files`. Снимки
+выгрузка вернёт заново. Откатываем файл и тянем:
+
+```bash
+cd /opt/atlanta-crm
+git checkout -- server/src/db/catalog/catalog.json
+git pull
+sudo ./update.sh
+```
+
+Дальше это не повторится: `update.sh` возвращает файл к версии репозитория
+после сборки сайта (шаг 5.1). Если правки в файле всё же нужны — запускайте
+с `KEEP_SERVER_CATALOG=1`.
+
+Проверить, что приехало:
+
+```bash
+git log --oneline -1
+git status --short        # должно быть пусто
+```
 
 ### Загрузка файлов падает: «Unexpected character at line 1 column 1 of the JSON data»
 

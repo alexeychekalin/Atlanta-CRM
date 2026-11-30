@@ -70,3 +70,26 @@ test('update.sh: предупреждает, если в nginx не задан �
   assert.match(script, /client_max_body_size/, 'нет проверки лимита в nginx');
   assert.match(script, /nginx -T/, 'смотрит файл репозитория, а не действующий конфиг');
 });
+
+test('update.sh: catalog.json возвращается к версии репозитория, чтобы pull не падал', () => {
+  // Выгрузка фото переписывает отслеживаемый catalog.json, и следующий
+  // `git pull` падал с «Your local changes would be overwritten by merge».
+  // Файл — рабочий артефакт сайта: после сборки его надо вернуть к версии git.
+  const script = fs.readFileSync(updateScript, 'utf8');
+
+  assert.match(script, /server\/src\/db\/catalog\/catalog\.json/, 'нет пути к каталогу сайта');
+  assert.match(script, /git -C "\$APP_DIR" checkout -- "\$CATALOG_JSON_REL"/, 'файл не возвращается');
+  assert.match(script, /KEEP_SERVER_CATALOG/, 'нет способа оставить правки, если это нужно');
+
+  // возврат — строго после сборки сайта: иначе сборка получит старый каталог
+  const build = script.indexOf('site/build.py');
+  const restore = script.indexOf('checkout -- "$CATALOG_JSON_REL"');
+  assert.ok(build > 0 && restore > build, 'возврат должен идти после сборки сайта');
+});
+
+test('update.sh: отличает правку каталога от прочих незакоммиченных изменений', () => {
+  const script = fs.readFileSync(updateScript, 'utf8');
+  // совет про git reset --hard не должен пугать из-за файла, который
+  // переписывает сам update.sh
+  assert.match(script, /catalog\.json изменён выгрузкой фото/, 'нет пояснения про «грязный» каталог');
+});

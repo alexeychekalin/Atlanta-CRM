@@ -66,7 +66,18 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     fi
   fi
 
-  DIRTY="$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+  # catalog.json переписывает сама выгрузка фото (шаг 3.1), поэтому он почти
+  # всегда «грязный». Это не правка человека: файл вернётся к версии git в
+  # конце обновления (шаг 5.1), а снимки из базы выгрузка вернёт заново.
+  CAT_DIRTY=0
+  if git status --porcelain 2>/dev/null | grep -q 'server/src/db/catalog/catalog.json'; then
+    CAT_DIRTY=1
+  fi
+  DIRTY="$(git status --porcelain 2>/dev/null | grep -v 'server/src/db/catalog/catalog.json' | wc -l | tr -d ' ')"
+  if [ "$CAT_DIRTY" = "1" ]; then
+    warn "catalog.json изменён выгрузкой фото — update.sh вернёт его после сборки сайта"
+    warn "  если git pull ругается на него прямо сейчас: git checkout -- server/src/db/catalog/catalog.json"
+  fi
   [ "$DIRTY" != "0" ] && warn "Незакоммиченных изменений: ${DIRTY} — git reset --hard их сотрёт (update.sh — нет)"
 fi
 
@@ -220,6 +231,29 @@ else
   echo -e "${CYAN}━━━ 5/6 • Сайт завода ━━━${NC}"
   warn "сайта нет в $SITE_ROOT — выкладка пропущена"
   warn "  разово: WITH_SITE=1 ./update.sh   или   ./scripts/deploy-site.sh root@host"
+fi
+
+# 5.1 catalog.json — рабочий файл сайта, а не исходник.
+# Выгрузка фото из карточек (шаг 3.1) и сборка сайта переписывают его прямо
+# в рабочем дереве git. Файл отслеживается, поэтому после каждого обновления
+# репозиторий оставался «грязным», и следующий `git pull` падал:
+#   error: Your local changes to the following files would be overwritten
+#           by merge: server/src/db/catalog/catalog.json
+# Сайт к этому моменту уже собран, поэтому возвращаем файл к версии из
+# репозитория: снимки из базы вернутся при следующем запуске (они не теряются —
+# лежат в uploads и выгружаются заново), а git остаётся чистым для pull.
+# Сборка сайта из этого файла уже прошла, так что веб-корень не страдает.
+CATALOG_JSON_REL="server/src/db/catalog/catalog.json"
+if [ "${KEEP_SERVER_CATALOG:-0}" = "1" ]; then
+  warn "KEEP_SERVER_CATALOG=1: catalog.json оставлен с правками — перед git pull понадобится git checkout"
+elif git -C "$APP_DIR" ls-files --error-unmatch "$CATALOG_JSON_REL" >/dev/null 2>&1; then
+  if ! git -C "$APP_DIR" diff --quiet -- "$CATALOG_JSON_REL" 2>/dev/null; then
+    if git -C "$APP_DIR" checkout -- "$CATALOG_JSON_REL" 2>/dev/null; then
+      log "catalog.json возвращён к версии репозитория — git pull больше не упадёт"
+    else
+      warn "catalog.json остался изменённым: git pull потребует git checkout -- $CATALOG_JSON_REL"
+    fi
+  fi
 fi
 
 # 6. Уведомления о заявках: без токена и chat_id заявки с сайта молча
