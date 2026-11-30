@@ -146,6 +146,39 @@ else
   err "Сервис не запустился! journalctl -u atlanta-crm -n 50"
 fi
 
+# 4.1 Сервис active — ещё не значит, что он отвечает: Node.js мог подняться
+# и упасть на подключении к БД, и тогда nginx отдаёт 502 своей HTML-страницей.
+# В браузере это выглядит как «Unexpected character at line 1 column 1» на
+# любой загрузке файла, поэтому проверяем API по-настоящему.
+API_PORT="$(grep -E '^PORT=' "$APP_DIR/server/.env" 2>/dev/null | tail -1 | cut -d= -f2 | tr -d '[:space:]')"
+API_PORT="${API_PORT:-3000}"
+API_CODE=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  API_CODE="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT}/api/health" 2>/dev/null || true)"
+  [ "$API_CODE" = "200" ] && break
+  sleep 1
+done
+if [ "$API_CODE" = "200" ]; then
+  log "API отвечает на порту ${API_PORT} ✓"
+else
+  warn "API не отвечает (код ${API_CODE:-нет ответа}) — загрузки файлов будут падать"
+  warn "  journalctl -u atlanta-crm -n 50"
+fi
+
+# 4.2 nginx: лимит размера файла в конфиге CRM. При 413 nginx отдаёт HTML,
+# и в браузере это снова «Unexpected character…». Проверяем действующую
+# конфигурацию, а не файл в репозитории: правки в /etc/nginx живут отдельно.
+if command -v nginx >/dev/null 2>&1; then
+  NGINX_LIMIT="$(nginx -T 2>/dev/null | grep -A200 'server_name' \
+    | grep -m1 'client_max_body_size' | awk '{print $2}' || true)"
+  if [ -n "$NGINX_LIMIT" ]; then
+    log "nginx: лимит загрузки ${NGINX_LIMIT}"
+  else
+    warn "nginx: client_max_body_size не задан — по умолчанию 1 МБ, крупные файлы не загрузятся"
+    warn "  sudo DOMAIN=<домен> ./scripts/setup-nginx.sh"
+  fi
+fi
+
 # Выдать права на новые таблицы
 DB_USER=$(grep DATABASE_URL "$APP_DIR/server/.env" | sed 's|.*://||' | sed 's|:.*||')
 if [ -n "$DB_USER" ]; then

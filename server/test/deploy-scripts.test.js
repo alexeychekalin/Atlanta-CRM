@@ -51,3 +51,22 @@ test('DEPLOY.md: описано, что делать с «Already up to date»',
   assert.match(doc, /git branch -f main origin\/main/, 'main не возвращается к состоянию GitHub');
   assert.match(doc, /db:export-site/, 'не сказано, как вернуть выгруженные фото после reset --hard');
 });
+
+test('update.sh: после старта проверяет, что API действительно отвечает', () => {
+  // «Сервис active» не значит «сервер отвечает»: Node.js мог подняться и упасть
+  // на подключении к БД. Тогда nginx отдаёт 502 своей HTML-страницей, и в
+  // браузере любая загрузка падает с «Unexpected character at line 1 column 1».
+  const script = fs.readFileSync(updateScript, 'utf8');
+
+  assert.match(script, /\/api\/health/, 'нет проверки ответа API после старта');
+  const start = script.indexOf('systemctl start atlanta-crm');
+  const check = script.indexOf('/api/health');
+  assert.ok(start > 0 && check > start, 'проверка должна идти после запуска сервиса');
+});
+
+test('update.sh: предупреждает, если в nginx не задан лимит размера файла', () => {
+  // По умолчанию nginx принимает 1 МБ, а на 413 отдаёт HTML вместо JSON.
+  const script = fs.readFileSync(updateScript, 'utf8');
+  assert.match(script, /client_max_body_size/, 'нет проверки лимита в nginx');
+  assert.match(script, /nginx -T/, 'смотрит файл репозитория, а не действующий конфиг');
+});

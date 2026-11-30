@@ -31,6 +31,7 @@ function loadApi(handler) {
       return handler(url, config);
     },
     window: {},
+    // в браузере это глобальный конструктор, в Node его нет
     FormData: class {},
     JSON,
   };
@@ -70,4 +71,53 @@ test('заявки: кнопка «Удалить» вызывает сущес�
     'в карточке есть кнопка удаления');
   assert.match(leadsSource, /async remove\(id\)[\s\S]*?API\.delete\(`\/leads\/\$\{id\}`\)/,
     'удаление идёт через API.delete');
+});
+
+/**
+ * Ответ не-JSON. nginx отвечает своей HTML-страницей на слишком большой файл
+ * (413) и на упавший Node.js (502/504), а по адресу сайта запрос вообще уходит
+ * в статику. Раньше клиент падал с «Unexpected character at line 1 column 1» —
+ * менеджер видел техническую ошибку вместо причины.
+ */
+function htmlResponse(status, body = '<html><body><h1>413 Request Entity Too Large</h1><hr><center>nginx</center></body></html>') {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => (String(name).toLowerCase() === 'content-type' ? 'text/html' : null) },
+    text: async () => body,
+  };
+}
+
+test('API: 413 от nginx объясняется как «файл слишком большой»', async () => {
+  const { api } = loadApi(async () => htmlResponse(413));
+  await assert.rejects(
+    () => api.upload('/upload/client-file', {}),
+    /Файл слишком большой/
+  );
+});
+
+test('API: упавший сервер (502/504) — не «Unexpected character»', async () => {
+  for (const status of [502, 504]) {
+    const { api } = loadApi(async () => htmlResponse(status, '<html><body>502 Bad Gateway</body></html>'));
+    await assert.rejects(
+      () => api.upload('/upload/client-file', {}),
+      /Сервер CRM не отвечает/
+    );
+  }
+});
+
+test('API: HTML вместо данных на код 200 — запрос ушёл не в API', async () => {
+  const { api } = loadApi(async () => htmlResponse(200, '<!DOCTYPE html><html><body>CRM</body></html>'));
+  await assert.rejects(() => api.get('/clients'), /ушёл не в API/);
+});
+
+test('API: обычный JSON-ответ по-прежнему разбирается', async () => {
+  const { api } = loadApi(async () => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json; charset=utf-8' },
+    text: async () => JSON.stringify({ path: '/uploads/files/a.txt', size: 12 }),
+  }));
+  const data = await api.upload('/upload/client-file', {});
+  assert.equal(data.path, '/uploads/files/a.txt');
 });

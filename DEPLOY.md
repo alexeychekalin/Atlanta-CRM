@@ -738,6 +738,37 @@ sudo systemctl restart atlanta-crm
 только после повторной публикации. Фото и ссылки на ГИСП, добавленные в карточках CRM,
 сначала переносятся в каталог (`npm run db:export-site` — фото + ГИСП), потом собирается сайт.
 
+### Загрузка файлов падает: «Unexpected character at line 1 column 1 of the JSON data»
+
+Так браузер сообщает, что вместо JSON пришёл HTML. Сервер CRM на ошибки всегда
+отвечает JSON, поэтому тело пришло не от него, а от nginx (или из статики).
+С версии, где `api.js` умеет это распознавать, текст ошибки стал понятным —
+ищите его в сообщении: «Файл слишком большой», «Сервер CRM не отвечает» или
+«Запрос ушёл не в API».
+
+Что проверить по порядку:
+
+```bash
+# 1. Сервис жив и API отвечает (не только «active»)
+systemctl status atlanta-crm --no-pager
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/health   # ждём 200
+journalctl -u atlanta-crm -n 50
+
+# 2. Лимит размера файла в nginx (по умолчанию 1 МБ → 413 и HTML)
+nginx -T | grep -n client_max_body_size
+
+# 3. Пересобрать конфиг nginx из шаблона, если лимита нет
+cd /opt/atlanta-crm && sudo DOMAIN=<домен> ./scripts/setup-nginx.sh
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Если в браузере открыт адрес сайта (`atlanta.ru`), а не CRM (`crm.atlanta.ru`
+или порт из `deploy/nginx/crm.conf`), запрос `/api/upload/...` уходит в статику
+сайта и возвращает `index.html` с кодом 200 — это третий случай из сообщения.
+
+`update.sh` теперь сам проверяет оба места после запуска: отвечает ли
+`/api/health` и задан ли `client_max_body_size` в действующем конфиге nginx.
+
 ### Выкладка сайта без FTP
 
 ```bash

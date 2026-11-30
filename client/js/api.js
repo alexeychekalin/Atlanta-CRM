@@ -1,6 +1,63 @@
 /* =============================================
    API Client — HTTP-обёртка с JWT
    ============================================= */
+
+/**
+ * Разбор ответа API с понятной ошибкой вместо технической.
+ *
+ * Сервер на любую ошибку отвечает JSON, но до Node.js запрос может и не дойти:
+ * nginx отдаёт свою HTML-страницу на слишком большой файл (413), на упавший
+ * или перезапускающийся сервис (502/504), а если CRM открыта по адресу сайта —
+ * просто index.html с кодом 200. Тогда `response.json()` падал с «Unexpected
+ * character at line 1 column 1», и менеджер видел техническую тарабарщину
+ * вместо причины. Здесь такое тело распознаётся и объясняется по-человечески.
+ */
+async function readJson(response) {
+  // В браузере есть text(), но тестовые подставные ответы дают json() —
+  // поддерживаем оба вида, чтобы проверки не зависели от этой детали.
+  let text;
+  if (typeof response.text === 'function') {
+    text = await response.text();
+  } else if (typeof response.json === 'function') {
+    try {
+      return await response.json();
+    } catch {
+      return { error: 'Сервер вернул некорректный ответ' };
+    }
+  } else {
+    return {};
+  }
+  try {
+    return text ? JSON.parse(text) : {};
+  } catch {
+    const contentType = (response.headers && response.headers.get && response.headers.get('content-type')) || '';
+    // 413 от nginx: файл больше client_max_body_size в конфиге CRM
+    if (response.status === 413) {
+      return { error: 'Файл слишком большой: сервер не принял его размер' };
+    }
+    // 502/504: Node.js не ответил — упал или перезапускается
+    if (response.status === 502 || response.status === 504) {
+      return { error: 'Сервер CRM не отвечает. Проверьте, запущен ли он: sudo systemctl status atlanta-crm' };
+    }
+    // HTML вместо JSON на успешный код — запрос ушёл не в API, а в статику
+    if (contentType.includes('text/html') || /^\s*</.test(text)) {
+      // На успешный код страница означает «запрос ушёл не туда»; на ошибку —
+      // nginx или прокси подменили ответ своей страницей.
+      return response.ok
+        ? {
+          __notJson: true,
+          error: 'Запрос ушёл не в API: сервер вернул страницу вместо данных. '
+            + 'Откройте CRM по адресу с портом или поддоменом CRM',
+        }
+        : {
+          error: `Сервер вернул страницу вместо ответа API (код ${response.status}). `
+            + 'Проверьте настройки nginx для CRM',
+        };
+    }
+    return { error: text.slice(0, 200) || 'Пустой ответ сервера' };
+  }
+}
+
 const API = {
   baseUrl: '/api',
 
@@ -148,7 +205,16 @@ const API = {
       return response.blob();
     }
 
-    const data = await response.json();
+    const data = await readJson(response);
+
+    // Сервер вернул страницу вместо данных: код 200, а внутри HTML. Молча
+    // отдать это вызывающему нельзя — он получит пустой объект без полей
+    // и упадёт уже в другом месте, с непонятной ошибкой.
+    if (response.ok && data && data.__notJson) {
+      const error = new Error(data.error);
+      error.status = response.status;
+      throw error;
+    }
 
     if (!response.ok) {
       const error = new Error(data.error || 'Произошла ошибка');
@@ -180,8 +246,8 @@ const API = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username, password }),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error);
+    const data = await readJson(res);
+    if (!res.ok) throw new Error(data.error || 'Не удалось войти');
     this.setToken(data.token);
     this.setUser(data.user);
     return data;
