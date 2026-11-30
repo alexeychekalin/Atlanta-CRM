@@ -1,7 +1,7 @@
 /* Service Worker — CRM «Атланта» PWA */
 // Меняйте версию при правках клиентского JS: activate удалит старый кэш,
 // и браузер не будет отдавать пользователю устаревшие файлы.
-const CACHE_NAME = 'atlanta-crm-v30';
+const CACHE_NAME = 'atlanta-crm-v31';
 const STATIC_ASSETS = [
   '/',
   '/css/styles.css',
@@ -13,6 +13,7 @@ const STATIC_ASSETS = [
   '/js/components/lightbox.js',
   '/js/components/table.js',
   '/js/components/charts.js',
+  '/js/components/period.js',
   '/js/components/confirm-dialog.js',
   '/js/components/search-clear.js',
   '/js/components/clipboard.js',

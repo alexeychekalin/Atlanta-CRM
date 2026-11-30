@@ -2808,6 +2808,138 @@ input.search-clear-host,
   min-width: 150px;
 }
 
+/* Выбор месяца: стрелки + список, как в карточке клиента */
+.period-nav {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.period-nav__btn {
+  flex: none;
+  width: 36px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-main);
+  color: var(--text-secondary);
+  font-size: 1rem;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+
+.period-nav__btn:hover {
+  border-color: var(--accent-teal);
+  color: var(--accent-teal);
+}
+
+.period-nav select {
+  min-width: 170px;
+}
+
+/* Подпись выбранного периода над отчётом */
+.report-period {
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.report-period strong {
+  color: var(--text-primary);
+}
+
+/* Статусы заказов: чипсы, а не ряд широких плашек */
+.report-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.report-statuses .badge {
+  font-size: 0.82rem;
+  padding: 6px 14px;
+}
+
+/* Строки отчёта: карточкой вместо таблицы — на телефоне таблица
+   с 5–8 колонками уезжала за экран и читалась только с горизонтальным
+   скроллом. Одна строка = одна карточка: имя и сумма сверху, детали ниже. */
+.report-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-row {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-main);
+}
+
+.report-row.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.report-row.is-clickable:hover {
+  border-color: var(--accent-teal);
+  background: var(--bg-tertiary);
+}
+
+.report-row__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.report-row__name {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.report-row__sum {
+  flex: none;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--accent-teal);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.report-row__mid {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.report-row__calc {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.report-row__sep {
+  opacity: 0.45;
+}
+
+.report-row__tag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
 .report-section {
   margin-bottom: 24px;
 }
@@ -2817,6 +2949,58 @@ input.search-clear-host,
   font-weight: 600;
   margin-bottom: 12px;
   color: var(--text-secondary);
+}
+
+/* =============================================
+   DASHBOARD
+   ============================================= */
+/* Вкладки + месяц одной строкой на широком экране */
+.dash-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.dash-tabs {
+  display: flex;
+  gap: 8px;
+}
+
+.dash-top .period-nav select {
+  min-width: 190px;
+}
+
+.dash-card-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.dash-search {
+  width: 220px;
+  font-size: 0.85rem;
+}
+
+/* Точка статуса внутри бейджа */
+.dash-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dash-muted {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+/* Строки-карточки дашборда нужны только на телефоне */
+.dash-mobile-only { display: none; }
+
+@media (max-width: 768px) {
+  .dash-mobile-only { display: flex; }
 }
 
 /* =============================================
@@ -3936,6 +4120,86 @@ input.search-clear-host,
 
   .report-filters {
     flex-direction: column;
+    padding: 12px;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+
+  .report-filters .form-group {
+    min-width: 0;
+    width: 100%;
+  }
+
+  /* период — одной строкой: стрелка, список, стрелка */
+  .report-filters .period-nav select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  /* кнопки отчёта — крупными целями на всю ширину */
+  .report-filters > .btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 42px;
+  }
+
+  .report-statuses .badge {
+    font-size: 0.78rem;
+    padding: 5px 10px;
+  }
+
+  .report-row {
+    padding: 9px 10px;
+  }
+
+  /* === Дашборд на телефоне === */
+  /* Вкладки и месяц — двумя строками, месяц на всю ширину */
+  .dash-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .dash-top .period-nav {
+    width: 100%;
+  }
+
+  .dash-top .period-nav select {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .dash-top .period-nav__btn {
+    width: 44px;
+    min-height: 40px;
+  }
+
+  .dash-tabs .tab-btn {
+    flex: 1;
+    justify-content: center;
+  }
+
+  /* Таблицы дашборда прячем — вместо них строки-карточки */
+  .dash-desktop-only { display: none; }
+
+  .dash-card-note {
+    font-size: 0.78rem;
+  }
+
+  .dash-search {
+    width: 100%;
+    min-height: 38px;
+    font-size: 0.85rem;
+  }
+
+  /* Графики ниже и без пустых полей — на телефоне важна каждая строка */
+  .chart-container {
+    height: 200px;
+  }
+
+  .charts-grid {
+    gap: 12px;
+    margin-bottom: 16px;
   }
 
   /* Body overflow protection */

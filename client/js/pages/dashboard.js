@@ -1,14 +1,27 @@
 /* Dashboard Page */
 const DashboardPage = {
   activeView: 'general',
+  /** Выбранный месяц «2026-11». null — за всё время. */
+  month: null,
+  /** Поиск по клиентам на вкладке «Руководитель» (переживает перерисовку). */
+  _managerQuery: '',
+
+  /** Месяц по умолчанию — текущий: в статистике нужен он, а не «всё время». */
+  currentMonth() {
+    return PeriodPicker.currentMonth();
+  },
 
   async render() {
     const content = document.getElementById('content-area');
+    if (!this.month) this.month = this.currentMonth();
 
     content.innerHTML = `
-      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px">
-        <button class="tab-btn ${this.activeView === 'general' ? 'active' : ''}" onclick="DashboardPage.switchView('general')">📊 Общий</button>
-        <button class="tab-btn ${this.activeView === 'manager' ? 'active' : ''}" onclick="DashboardPage.switchView('manager')">👔 Руководитель</button>
+      <div class="dash-top">
+        <div class="dash-tabs">
+          <button class="tab-btn ${this.activeView === 'general' ? 'active' : ''}" onclick="DashboardPage.switchView('general')">📊 Общий</button>
+          <button class="tab-btn ${this.activeView === 'manager' ? 'active' : ''}" onclick="DashboardPage.switchView('manager')">👔 Руководитель</button>
+        </div>
+        ${this._renderPeriodNav()}
       </div>
       <div id="dashboard-content">${Table.loading()}</div>
     `;
@@ -20,34 +33,86 @@ const DashboardPage = {
     }
   },
 
+  /** Месяц + стрелки + «за всё время». Один блок на обе вкладки. */
+  _renderPeriodNav() {
+    const options = PeriodPicker.recentMonths(24, this.currentMonth())
+      .map(m => `<option value="${m.month}" ${m.month === this.month ? 'selected' : ''}>${esc(m.label)}</option>`)
+      .join('');
+    return `
+      <div class="period-nav">
+        <button type="button" class="period-nav__btn" onclick="DashboardPage.shiftMonth(-1)" title="Предыдущий месяц" aria-label="Предыдущий месяц">←</button>
+        <select class="form-control" id="dashboard-month" onchange="DashboardPage.setMonth(this.value)" aria-label="Месяц">
+          <option value="" ${this.month ? '' : 'selected'}>За всё время</option>
+          ${options}
+        </select>
+        <button type="button" class="period-nav__btn" onclick="DashboardPage.shiftMonth(1)" title="Следующий месяц" aria-label="Следующий месяц">→</button>
+      </div>
+    `;
+  },
+
+  /** Перерисовать только шапку с периодом — список опций меняется при сдвиге. */
+  _refreshPeriodNav() {
+    const nav = document.querySelector('#content-area .period-nav');
+    if (nav) nav.outerHTML = this._renderPeriodNav();
+  },
+
+  shiftMonth(delta) {
+    this.month = PeriodPicker.shiftMonth(this.month || this.currentMonth(), delta);
+    this._refreshPeriodNav();
+    this._reload();
+  },
+
+  setMonth(month) {
+    this.month = month || null;
+    this._reload();
+  },
+
+  _reload() {
+    if (this.activeView === 'general') this.renderGeneral();
+    else this.renderManager();
+  },
+
   switchView(view) {
     this.activeView = view;
     this.render();
   },
 
-  // === Общий дашборд (как было) ===
+  _query() {
+    return this.month ? `?month=${encodeURIComponent(this.month)}` : '';
+  },
+
+  _periodCaption() {
+    return this.month
+      ? `Период: <strong>${esc(PeriodPicker.monthLabel(this.month))}</strong>`
+      : 'Период: <strong>за всё время</strong>';
+  },
+
+  // === Общий дашборд ===
   async renderGeneral() {
     const container = document.getElementById('dashboard-content');
     try {
-      const data = await API.get('/dashboard');
+      const data = await API.get('/dashboard' + this._query());
       const kpi = data.kpi;
+      const monthKpi = this.month ? `${kpi.total_orders} за месяц` : 'за всё время';
 
       container.innerHTML = `
+        <div class="report-period">${this._periodCaption()}</div>
+
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Всего заказов</div>
+            <div class="kpi-label">Заказов</div>
             <div class="kpi-value">${kpi.total_orders}</div>
             <div class="kpi-sub">Активных: ${parseInt(kpi.new_orders) + parseInt(kpi.in_progress_orders)}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Общая сумма</div>
+            <div class="kpi-label">Сумма</div>
             <div class="kpi-value">${Table.formatMoney(kpi.total_amount)}</div>
-            <div class="kpi-sub">Сумма всех заказов</div>
+            <div class="kpi-sub">${monthKpi}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Комиссия агента</div>
+            <div class="kpi-label">Комиссия</div>
             <div class="kpi-value">${Table.formatMoney(kpi.total_commission)}</div>
-            <div class="kpi-sub">в т.ч. от суммы заказов</div>
+            <div class="kpi-sub">Агентская</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Клиенты</div>
@@ -78,33 +143,11 @@ const DashboardPage = {
         <div class="card">
           <div class="card-header">
             <div class="card-title">Последние заказы</div>
+            ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
           </div>
-          ${data.recent_orders.length > 0 ? `
-            <div class="table-wrapper">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>№ заказа</th>
-                    <th>Дата</th>
-                    <th>Клиент</th>
-                    <th>Статус</th>
-                    <th class="text-right">Сумма</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${data.recent_orders.map(o => `
-                    <tr style="cursor:pointer" onclick="OrdersPage.viewOrder(${o.id})" title="Нажмите для просмотра заказа">
-                      <td class="font-mono">${o.order_number}</td>
-                      <td>${Table.formatDate(o.order_date)}</td>
-                      <td>${esc(o.client_name) || '—'}</td>
-                      <td>${Table.statusBadge(o.status)}</td>
-                      <td class="text-right">${Table.formatMoney(o.total)}</td>
-                    </tr>
-                  `).join('')}
-                </tbody>
-              </table>
-            </div>
-          ` : Table.emptyState('Нет заказов')}
+          ${data.recent_orders.length > 0
+            ? this._renderRecentOrders(data.recent_orders)
+            : Table.emptyState('Нет заказов')}
         </div>
       `;
 
@@ -133,11 +176,58 @@ const DashboardPage = {
     }
   },
 
+  /** Последние заказы: на узком экране — строки-карточки, на широком — таблица.
+   *  Прячем таблицу и дублируем данные карточками; так одно и то же
+   *  содержимое читается и там, и там без горизонтального скролла. */
+  _renderRecentOrders(orders) {
+    return `
+      <div class="table-wrapper dash-desktop-only">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>№ заказа</th>
+              <th>Дата</th>
+              <th>Клиент</th>
+              <th>Статус</th>
+              <th class="text-right">Сумма</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${orders.map(o => `
+              <tr style="cursor:pointer" onclick="OrdersPage.viewOrder(${o.id})" title="Нажмите для просмотра заказа">
+                <td class="font-mono">${esc(o.order_number)}</td>
+                <td>${Table.formatDate(o.order_date)}</td>
+                <td>${esc(o.client_name) || '—'}</td>
+                <td>${Table.statusBadge(o.status)}</td>
+                <td class="text-right">${Table.formatMoney(o.total)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="report-list dash-mobile-only">
+        ${orders.map(o => `
+          <div class="report-row is-clickable" onclick="OrdersPage.viewOrder(${o.id})" title="Нажмите для просмотра заказа">
+            <div class="report-row__top">
+              <span class="report-row__name font-mono">${esc(o.order_number)}</span>
+              <span class="report-row__sum">${Table.formatMoney(o.total)}</span>
+            </div>
+            <div class="report-row__mid">${esc(o.client_name) || '—'}</div>
+            <div class="report-row__calc">
+              ${Table.statusBadge(o.status)}
+              <span>${Table.formatDate(o.order_date)}</span>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  },
+
   // === Дашборд руководителя ===
   async renderManager() {
     const container = document.getElementById('dashboard-content');
     try {
-      const data = await API.get('/dashboard/clients');
+      const data = await API.get('/dashboard/clients' + this._query());
       const clients = data.clients;
       const statusStats = data.status_stats;
 
@@ -148,20 +238,22 @@ const DashboardPage = {
       const withStatus = clients.filter(c => c.status_name).length;
 
       container.innerHTML = `
+        <div class="report-period">${this._periodCaption()}</div>
+
         <!-- KPI -->
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label">Всего клиентов</div>
+            <div class="kpi-label">Клиентов</div>
             <div class="kpi-value">${data.total_clients}</div>
             <div class="kpi-sub">Со статусом: ${withStatus}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Всего заказов</div>
+            <div class="kpi-label">Заказов</div>
             <div class="kpi-value">${totalOrders}</div>
-            <div class="kpi-sub">По всем клиентам</div>
+            <div class="kpi-sub">${this.month ? 'За выбранный месяц' : 'По всем клиентам'}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Общий оборот</div>
+            <div class="kpi-label">Оборот</div>
             <div class="kpi-value">${Table.formatMoney(totalAmount)}</div>
             <div class="kpi-sub">Сумма заказов</div>
           </div>
@@ -176,23 +268,23 @@ const DashboardPage = {
         ${statusStats.length > 0 ? `
           <div class="card mb-2">
             <div class="card-header"><div class="card-title">Статусы клиентов</div></div>
-            <div style="padding:4px 0;display:flex;flex-wrap:wrap;gap:8px">
+            <div class="report-statuses">
               ${statusStats.map(s => `
-                <div style="display:flex;align-items:center;gap:6px;padding:6px 14px;border-radius:20px;background:${s.color}15;border:1px solid ${s.color}30">
-                  <span style="width:8px;height:8px;border-radius:50%;background:${s.color}"></span>
-                  <span style="font-size:0.85rem;color:${esc(s.color)};font-weight:600">${esc(s.name)}</span>
-                  <span style="font-size:0.85rem;font-weight:700;color:var(--text-primary)">${s.count}</span>
+                <div class="badge" style="background:${s.color}15;border-color:${s.color}30;color:${s.color}">
+                  <span class="dash-dot" style="background:${esc(s.color)}"></span>
+                  ${esc(s.name)}: <strong>${s.count}</strong>
                 </div>
               `).join('')}
             </div>
           </div>
         ` : ''}
 
-        <!-- Таблица клиентов -->
+        <!-- Клиенты -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title">Все клиенты</div>
-            <input type="text" class="form-control" id="manager-client-search" placeholder="Поиск..." style="width:220px;font-size:0.85rem">
+            <div class="card-title">Клиенты</div>
+            <input type="text" class="form-control dash-search" id="manager-client-search"
+                   placeholder="Поиск..." value="${esc(this._managerQuery)}">
           </div>
           <div id="manager-clients-table">
             ${this._renderManagerTable(clients)}
@@ -201,27 +293,41 @@ const DashboardPage = {
       `;
 
       // Поиск
-      document.getElementById('manager-client-search').addEventListener('input', (e) => {
-        const q = e.target.value.toLowerCase();
-        const filtered = clients.filter(c => 
-          c.name.toLowerCase().includes(q) || 
-          (c.phone || '').toLowerCase().includes(q) ||
-          (c.email || '').toLowerCase().includes(q) ||
-          (c.status_name || '').toLowerCase().includes(q)
-        );
-        document.getElementById('manager-clients-table').innerHTML = this._renderManagerTable(filtered);
-      });
+      const search = document.getElementById('manager-client-search');
+      if (search) {
+        search.addEventListener('input', (e) => {
+          this._managerQuery = e.target.value;
+          const q = this._managerQuery.toLowerCase();
+          const filtered = clients.filter(c =>
+            c.name.toLowerCase().includes(q) ||
+            (c.phone || '').toLowerCase().includes(q) ||
+            (c.email || '').toLowerCase().includes(q) ||
+            (c.status_name || '').toLowerCase().includes(q)
+          );
+          document.getElementById('manager-clients-table').innerHTML = this._renderManagerTable(filtered);
+        });
+      }
 
     } catch (err) {
       container.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><div class="empty-state-text">${err.message}</div></div>`;
     }
   },
 
+  /** Тот же список клиентов: таблица на широком, карточки на телефоне. */
   _renderManagerTable(clients) {
+    const q = (this._managerQuery || '').trim().toLowerCase();
+    if (q) {
+      clients = clients.filter(c =>
+        c.name.toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.status_name || '').toLowerCase().includes(q)
+      );
+    }
     if (clients.length === 0) return Table.emptyState('Нет клиентов');
 
     return `
-      <div class="table-wrapper">
+      <div class="table-wrapper dash-desktop-only">
         <table class="data-table">
           <thead>
             <tr>
@@ -237,46 +343,81 @@ const DashboardPage = {
           </thead>
           <tbody>
             ${clients.map(c => {
-              const avatar = c.avatar_path 
-                ? `<img src="${c.avatar_path}" style="width:36px;height:36px;object-fit:cover;border-radius:50%">`
-                : `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#14b8a6,#3b82f6);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:0.85rem">${(c.name||'?').charAt(0).toUpperCase()}</div>`;
-              
-              const statusBadge = c.status_name 
-                ? `<span style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:12px;background:${c.status_color}15;color:${c.status_color};font-size:0.78rem;font-weight:600;border:1px solid ${c.status_color}30;white-space:nowrap">
-                    <span style="width:6px;height:6px;border-radius:50%;background:${c.status_color}"></span>
-                    ${esc(c.status_name)}
-                  </span>`
-                : '<span style="color:var(--text-muted);font-size:0.8rem">—</span>';
-
-              const lastOrder = c.last_order_date 
-                ? new Date(c.last_order_date).toLocaleDateString('ru-RU') 
-                : '—';
-
               const activeOrders = parseInt(c.new_orders) + parseInt(c.in_progress_orders);
-
               return `
                 <tr style="cursor:pointer" onclick="App.navigateTo('client-profile', ${c.id})">
-                  <td>${avatar}</td>
+                  <td>${this._avatar(c)}</td>
                   <td>
                     <div style="font-weight:600">${esc(c.name)}</div>
-                    <div style="font-size:0.75rem;color:var(--text-muted)">${c.phone || c.email || ''}</div>
+                    <div style="font-size:0.75rem;color:var(--text-muted)">${esc(c.phone || c.email || '')}</div>
                   </td>
-                  <td>${statusBadge}</td>
+                  <td>${this._statusBadge(c)}</td>
                   <td class="text-center">
                     <span style="font-weight:600">${c.total_orders}</span>
                     ${activeOrders > 0 ? `<span style="font-size:0.7rem;color:var(--accent-teal);margin-left:4px">(${activeOrders} акт.)</span>` : ''}
                   </td>
                   <td class="text-right" style="font-weight:600">${Table.formatMoney(c.total_amount)}</td>
                   <td class="text-right" style="color:var(--accent-teal)">${Table.formatMoney(c.total_commission)}</td>
-                  <td style="font-size:0.85rem;color:var(--text-secondary)">${lastOrder}</td>
+                  <td style="font-size:0.85rem;color:var(--text-secondary)">${c.last_order_date ? Table.formatDate(c.last_order_date) : '—'}</td>
                   <td class="text-right">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" style="color:var(--text-muted)"><polyline points="9 18 15 12 9 6"/></svg>
+                    ${this._chevron()}
                   </td>
                 </tr>`;
             }).join('')}
           </tbody>
         </table>
       </div>
+
+      <div class="report-list dash-mobile-only">
+        ${clients.map(c => {
+          const activeOrders = parseInt(c.new_orders) + parseInt(c.in_progress_orders);
+          return `
+            <div class="report-row is-clickable" onclick="App.navigateTo('client-profile', ${c.id})">
+              <div class="report-row__top">
+                <span class="report-row__name">${esc(c.name)}</span>
+                <span class="report-row__sum">${Table.formatMoney(c.total_amount)}</span>
+              </div>
+              <div class="report-row__calc">
+                ${this._statusBadge(c)}
+                <span>${c.total_orders} ${this._plural(c.total_orders, 'заказ', 'заказа', 'заказов')}</span>
+                ${activeOrders > 0 ? `<span class="report-row__tag">${activeOrders} в работе</span>` : ''}
+              </div>
+              <div class="report-row__calc">
+                <span>комиссия ${Table.formatMoney(c.total_commission)}</span>
+                ${c.last_order_date ? `<span class="report-row__sep">·</span><span>посл. ${Table.formatDate(c.last_order_date)}</span>` : ''}
+                ${c.phone ? `<span class="report-row__sep">·</span><span>${esc(c.phone)}</span>` : ''}
+              </div>
+            </div>`;
+        }).join('')}
+      </div>
     `;
+  },
+
+  _avatar(c) {
+    if (c.avatar_path) {
+      return `<img src="${esc(c.avatar_path)}" alt="" style="width:36px;height:36px;object-fit:cover;border-radius:50%">`;
+    }
+    return `<div style="width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#14b8a6,#3b82f6);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:0.85rem">${esc((c.name || '?').charAt(0).toUpperCase())}</div>`;
+  },
+
+  _statusBadge(c) {
+    if (!c.status_name) return '<span class="dash-muted">—</span>';
+    return `<span class="badge" style="background:${c.status_color}15;border-color:${c.status_color}30;color:${c.status_color}">
+      <span class="dash-dot" style="background:${esc(c.status_color)}"></span>${esc(c.status_name)}
+    </span>`;
+  },
+
+  _chevron() {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16" style="color:var(--text-muted)"><polyline points="9 18 15 12 9 6"/></svg>';
+  },
+
+  /** Русские окончания — как в отчётах. */
+  _plural(n, one, few, many) {
+    const num = Math.abs(Number(n) || 0) % 100;
+    const last = num % 10;
+    if (num > 10 && num < 20) return many;
+    if (last > 1 && last < 5) return few;
+    if (last === 1) return one;
+    return many;
   },
 };
