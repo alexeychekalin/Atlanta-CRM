@@ -776,45 +776,88 @@ git log --oneline -1
 git status --short        # должно быть пусто
 ```
 
-### Обновление упало: «the database system is in recovery mode»
+### База не поднимается: «the database system is in recovery mode»
 
-Так Postgres сообщает, что ещё не готов принимать запросы: он воспроизводит
-журнал транзакций (WAL) после перезагрузки сервера или аварийного завершения.
-Это состояние базы, а не ошибка CRM — сервер просто не пускает никого,
-включая миграции.
+Postgres не пускает никого — ни CRM, ни миграции. Это состояние базы, а не
+ошибка приложения. Но «подождать» помогает не всегда: у сообщения есть две
+разные причины, и вторая сама не пройдёт.
 
-Обновление в этот момент делать нельзя. Начиная с версии, где появился шаг
-«0.1 • Проверка базы», `update.sh` проверяет базу **до** остановки CRM:
+**Сначала проверьте, кто вообще отвечает.** `systemctl status postgresql` тут
+бесполезен: это служебная обёртка Debian, она показывает `active (exited)`
+даже когда сам сервер баз не запущен. Смотреть надо на кластер:
 
-- база не отвечает → выводит «База не принимает запросы — обновление
-  остановлено, CRM не тронута» и выходит, ничего не выключив;
-- если в ответе базы есть «recovery», скрипт прямо говорит подождать.
+```bash
+pg_lsclusters
+# Ver Cluster Port Status Owner    Data directory              Log file
+# 16  main    5432 online postgres /var/lib/postgresql/16/main  /var/log/postgresql/postgresql-16-main.log
+```
 
-Если же CRM всё-таки осталась выключенной (обновление запускали старой
-версией скрипта), поднимите её обратно на прежней версии:
+`Status` должен быть `online`. Если `down` — `sudo systemctl start postgresql@16-main`
+(номер версии берите из вывода `pg_lsclusters`).
+
+**Дальше — по тексту ошибки:**
+
+| Сообщение | Что значит | Что делать |
+|---|---|---|
+| `the database system is starting up` | обычное восстановление после сбоя (crash recovery) | подождать; минуты |
+| `the database system is in recovery mode` | идёт восстановление, но по другому сценарию | смотреть лог, см. ниже |
+| `not yet accepting connections` + `Consistent recovery state has not been yet reached` | база в **archive recovery** — режим резервной копии/реплики | см. ниже, сама не выйдет |
+
+Последнее сообщение Postgres выдаёт только в archive recovery — в обычном
+восстановлении после сбоя его не бывает. Значит, в каталоге данных лежит файл
+`standby.signal` или `recovery.signal`, и база ждёт журнал (WAL), которого у
+неё нет. Ждать можно бесконечно.
+
+Смотреть, на чём она встала:
+
+```bash
+sudo tail -100 /var/log/postgresql/postgresql-*-main.log
+ls -la /var/lib/postgresql/*/main/*.signal
+sudo -u postgres /usr/lib/postgresql/16/bin/pg_controldata /var/lib/postgresql/16/main | head -8
+```
+
+В логе будет одно из двух:
+
+- `waiting for WAL segment ... to become available` или ошибки `restore_command` —
+  база ждёт архивный журнал, которого нет;
+- `entering standby mode` и дальше тишина — она реплика и ждёт первичный сервер.
+
+**Если это реплика, а первичного сервера больше нет** (обычный случай для
+одиночного сервера: файл остался от настройки репликации или от развёртывания
+из резервной копии), её надо сделать самостоятельной базой. Данные при этом
+сохраняются полностью:
+
+```bash
+# убедитесь, что standby действительно не за кем следовать
+sudo -u postgres grep -E 'primary_conninfo|restore_command' /var/lib/postgresql/16/main/postgresql.auto.conf
+
+sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl promote -D /var/lib/postgresql/16/main
+```
+
+`pg_ctl: server promotes` — и через пару секунд `psql ... -tAc 'SELECT 1'`
+отвечает `1`. Проверить, что база стала обычной:
+
+```bash
+sudo -u postgres psql -tAc 'SELECT pg_is_in_recovery()'   # f
+```
+
+**Если журнала не хватает и восстановить нечего** — поднимайте базу из
+резервной копии (см. «Восстановление из бэкапа» ниже). Обновление до этого
+момента запускать бессмысленно.
+
+Когда `SELECT 1` отвечает `1`:
 
 ```bash
 sudo systemctl start atlanta-crm
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/health   # 200
+cd /opt/atlanta-crm && git checkout -- server/src/db/catalog/catalog.json && git pull && sudo ./update.sh
 ```
 
-Дальше дождитесь, пока база выйдет из recovery:
-
-```bash
-systemctl status postgresql --no-pager
-psql "postgresql://..." -tAc 'SELECT 1'      # строка из DATABASE_URL в server/.env
-sudo tail -50 /var/log/postgresql/postgresql-*-main.log
-```
-
-`SELECT 1` отвечает `1` — база готова, можно повторять `sudo ./update.sh`.
-Обычно восстановление занимает от нескольких секунд до пары минут; если
-Postgres не выходит из recovery дольше 10–15 минут, дело не в объёме данных:
-смотрите лог, чаще всего там нехватка места на диске (`df -h`) или
-повреждённый сегмент WAL.
-
-С версии с `trap` скрипт сам поднимает CRM, если сбой случился уже после
-остановки сервиса: обновление откатывается, CRM продолжает работать на
-прежней версии.
+Начиная с версии с шагом «0.1 • Проверка базы» `update.sh` проверяет базу
+**до** остановки CRM: база не отвечает — скрипт выходит с сообщением «База не
+принимает запросы — обновление остановлено, CRM не тронута» и ничего не
+выключает. А `trap` поднимает CRM обратно, если сбой случился уже после
+остановки сервиса.
 
 ### Загрузка файлов падает: «Unexpected character at line 1 column 1 of the JSON data»
 

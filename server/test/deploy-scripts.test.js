@@ -121,3 +121,12 @@ test('update.sh: проверяет базу ДО остановки серви�
   assert.match(script, /recovery/, 'не распознаётся сообщение о восстановлении');
   assert.match(script, /CRM не тронута/, 'не сказано, что сервис не тронут');
 });
+
+test('update.sh: распознаёт «not yet accepting connections» как состояние базы', () => {
+  // Postgres отвечает так, когда стоит в archive recovery (standby.signal):
+  // «waiting for WAL» — это не мимолётное состояние, само не пройдёт.
+  const script = fs.readFileSync(updateScript, 'utf8');
+  assert.match(script, /not yet accepting/, 'не распознаётся сообщение archive recovery');
+  assert.match(script, /pg_lsclusters/, 'не подсказывается, как проверить кластер');
+  assert.match(script, /archive recovery|pg_controldata/, 'не сказано про застрявшее восстановление');
+});

@@ -132,9 +132,12 @@ fi
 
 if [ "$DB_READY" != "1" ]; then
   warn "База не принимает запросы — обновление остановлено, CRM не тронута"
-  if echo "$DB_ERROR" | grep -qi 'recovery'; then
-    warn "Причина: Postgres восстанавливается после перезагрузки или падения."
+  if echo "$DB_ERROR" | grep -qiE 'recovery|not yet accepting'; then
+    warn "Причина: Postgres ещё восстанавливается после перезагрузки или падения."
     warn "  Подождите 1-2 минуты и повторите ./update.sh — выключать CRM не нужно."
+    warn "  Не ожила — смотрите: pg_lsclusters, df -h, лог /var/log/postgresql/"
+    warn "  «in archive recovery» в pg_controldata значит, что база ждёт WAL"
+    warn "  и сама не выйдет: см. DEPLOY.md, раздел про recovery mode."
   elif [ -z "$DB_URL" ]; then
     warn "В server/.env нет DATABASE_URL"
   else
