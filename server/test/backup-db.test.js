@@ -130,3 +130,17 @@ test('бэкап: старые дампы удаляются по --keep', () =>
   assert.equal(dumps.length, 2, 'должны остаться только последние копии');
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('бэкап: отказывается работать при нехватке места', () => {
+  // На забитом разделе pg_dump допишет файл и добьёт Postgres: тот не сможет
+  // писать WAL и уйдёт в recovery. Поэтому проверка — до начала дампа.
+  const script = fs.readFileSync(SCRIPT, 'utf8');
+  assert.match(script, /df -Pm/, 'нет замера свободного места');
+  assert.match(script, /pg_database_size/, 'нет оценки размера базы');
+  assert.match(script, /Бэкап не начат/, 'нет отказа с объяснением');
+
+  // Проверка должна идти раньше фактического вызова pg_dump (не упоминания в комментарии)
+  const check = script.indexOf('Бэкап не начат');
+  const dump = script.search(/pg_dump\s+"\$\{PG_ARGS/);
+  assert.ok(check > 0 && dump > check, 'проверка места должна идти до pg_dump');
+});
