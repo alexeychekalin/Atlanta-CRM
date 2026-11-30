@@ -408,17 +408,11 @@ const OrdersPage = {
 
   /** Раскрытие/сворачивание блоков карточки; состояние живёт до её закрытия. */
   isGroupOpen(name) {
-    return Boolean(this._openGroups && this._openGroups.has(name));
+    return isCardGroupOpen(this, name);
   },
 
   toggleGroup(button, name) {
-    if (!this._openGroups) this._openGroups = new Set();
-    const body = document.getElementById(name);
-    const open = !this.isGroupOpen(name);
-    if (open) this._openGroups.add(name);
-    else this._openGroups.delete(name);
-    if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (body) body.hidden = !open;
+    return toggleCardGroup(this, button, name);
   },
 
   openCreateModal(prefillItems) {

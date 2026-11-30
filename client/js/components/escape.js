@@ -57,8 +57,28 @@
     }).filter(Boolean).join('');
   }
 
+  /** Раскрытие/сворачивание блоков карточки. Состояние живёт в самой
+   *  странице (в Set), чтобы перерисовка карточки не схлопывала блоки.
+   *  page — объект страницы (OrdersPage, ProposalsPage, …). */
+  function toggleCardGroup(page, button, name) {
+    if (!page._openGroups) page._openGroups = new Set();
+    const body = document.getElementById(name);
+    const open = !page._openGroups.has(name);
+    if (open) page._openGroups.add(name);
+    else page._openGroups.delete(name);
+    if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (body) body.hidden = !open;
+    return open;
+  }
+
+  function isCardGroupOpen(page, name) {
+    return Boolean(page._openGroups && page._openGroups.has(name));
+  }
+
   window.esc = esc;
   window.phoneLinks = phoneLinks;
+  window.toggleCardGroup = toggleCardGroup;
+  window.isCardGroupOpen = isCardGroupOpen;
   window.safeUrl = safeUrl;
   window.COPY_ICON = COPY_ICON;
   window.copyButton = copyButton;

@@ -67,6 +67,10 @@ function loadClientProfile({ isAdmin = false, client = null } = {}) {
   vm.runInContext(fs.readFileSync(path.join(clientDir, 'components/escape.js'), 'utf8'), sandbox);
   sandbox.esc = sandbox.window.esc;
   sandbox.safeUrl = sandbox.window.safeUrl;
+  sandbox.copyButton = sandbox.window.copyButton;
+  sandbox.phoneLinks = sandbox.window.phoneLinks;
+  sandbox.toggleCardGroup = sandbox.window.toggleCardGroup;
+  sandbox.isCardGroupOpen = sandbox.window.isCardGroupOpen;
   vm.runInContext(
     fs.readFileSync(path.join(clientDir, 'pages/client-profile.js'), 'utf8')
       + '\n;globalThis.ClientProfilePage = ClientProfilePage;',

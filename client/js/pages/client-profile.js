@@ -863,105 +863,149 @@ const ClientProfilePage = {
   },
 
   // Просмотр расчёта (шаблона) с полной детализацией
+  /** Карточка расчёта — тот же каркас, что у заказа и КП.
+   *  Было: таблица на 7 колонок и простая сумма без наценки уровня — на
+   *  телефоне таблица уезжала за экран, а итог не сходился с чертежом
+   *  (там считает сервер, с наценкой уровня клиента). */
   async viewCalculation(drawingId) {
     try {
       const drawing = await API.get(`/drawings/${drawingId}`);
       const components = drawing.components || [];
+      const money = v => Table.formatMoney(v);
 
+      // База — с наценками позиций; итог берём у сервера, если он есть:
+      // он включает наценку уровня клиента, иначе цифры расходятся с чертежом.
       let baseTotal = 0;
       let markupTotal = 0;
-
-      const rows = components.map(c => {
-        const price = parseFloat(c.price);
-        const qty = parseFloat(c.quantity);
+      components.forEach(c => {
+        const price = c.modification_price !== null && c.modification_price !== undefined
+          ? parseFloat(c.modification_price) : parseFloat(c.price);
+        const qty = parseFloat(c.quantity) || 0;
         const base = price * qty;
         const mPct = base * (parseFloat(c.item_markup_pct) || 0) / 100;
         const mRub = parseFloat(c.item_markup_rub) || 0;
-        const lineTotal = base + mPct + mRub;
         baseTotal += base;
         markupTotal += mPct + mRub;
-
-        return `
-          <tr>
-            <td>
-              ${c.image_path ? `<img src="${c.image_path}" style="width:28px;height:28px;object-fit:cover;border-radius:4px">` : '📦'}
-            </td>
-            <td>
-              <div style="font-weight:600;font-size:0.85rem">${c.component_name}</div>
-              <div style="font-size:0.75rem;color:var(--accent-teal)" class="font-mono">${c.article}</div>
-              ${c.category_name ? `<div style="font-size:0.7rem;color:var(--text-muted)">${c.category_name}</div>` : ''}
-            </td>
-            <td class="text-right">${Table.formatMoney(price)}</td>
-            <td class="text-center">${qty}</td>
-            <td class="text-right">${parseFloat(c.item_markup_pct) ? c.item_markup_pct + '%' : '—'}</td>
-            <td class="text-right">${parseFloat(c.item_markup_rub) ? Table.formatMoney(c.item_markup_rub) : '—'}</td>
-            <td class="text-right" style="font-weight:600">${Table.formatMoney(lineTotal)}</td>
-          </tr>`;
       });
+      const serverPrice = drawing.price || {};
+      const levelPct = Number(serverPrice.levelMarkupPct) || 0;
+      const levelAmount = Number(serverPrice.levelMarkupAmount) || 0;
+      const grandTotal = serverPrice.total !== undefined && serverPrice.total !== null
+        ? parseFloat(serverPrice.total) : baseTotal + markupTotal;
 
-      const grandTotal = baseTotal + markupTotal;
+      const overlay = document.getElementById('modal-overlay');
+      const cardOpen = Boolean(overlay && overlay.style.display === 'flex');
+      const same = cardOpen && String(this._viewCalcId) === String(drawingId);
+      if (!same || !this._openGroups) this._openGroups = new Set();
+      const chevron = `<svg class="order-view__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+      // --- Шапка: название и итог
+      const headHtml = `
+        <div class="order-view__head">
+          <div class="order-view__head-main">
+            <div class="order-view__number">${esc(drawing.name)}</div>
+            <div class="order-view__badges">
+              ${drawing.author_name ? `<span class="order-view__date">${esc(drawing.author_name)}</span>` : ''}
+              ${drawing.created_at ? `<span class="order-view__date">${Table.formatDate(drawing.created_at)}</span>` : ''}
+            </div>
+          </div>
+          <div class="order-view__total">
+            <span class="order-view__total-label">Итого</span>
+            ${money(grandTotal)}
+          </div>
+        </div>
+      `;
+
+      // --- Деньги: компоненты, наценки позиций, наценка уровня, итог
+      const totalsHtml = `
+        <div class="order-view__money">
+          <div class="order-view__money-row"><span>Компоненты</span><span>${money(baseTotal)}</span></div>
+          ${markupTotal ? `<div class="order-view__money-row"><span>Наценки позиций</span><span>+${money(markupTotal)}</span></div>` : ''}
+          ${levelPct ? `<div class="order-view__money-row"><span>Наценка уровня (${levelPct}%)</span><span>${money(levelAmount)}</span></div>` : ''}
+          <div class="order-view__money-row order-view__money-row--sum"><span>Итого</span><span>${money(grandTotal)}</span></div>
+        </div>
+      `;
+
+      // --- Файл чертежа: свёрнут, если это не картинка
+      const isImage = ['jpg', 'jpeg', 'png', 'webp'].includes(drawing.file_type);
+      const fileOpen = this.isGroupOpen('calc-file');
+      const fileHtml = drawing.file_path ? (isImage ? `
+        <div class="order-view__group">
+          <button type="button" class="order-view__disclosure" aria-expanded="${fileOpen ? 'true' : 'false'}" onclick="ClientProfilePage.toggleGroup(this, 'calc-file')">
+            <span>Чертёж</span>${chevron}
+          </button>
+          <div class="order-view__group-body" id="calc-file"${fileOpen ? '' : ' hidden'}>
+            <img src="${safeUrl(drawing.file_path)}" alt="${esc(drawing.name)}" style="max-width:100%;border-radius:var(--radius-md);display:block">
+          </div>
+        </div>` : `
+        <div class="order-view__group">
+          <div class="order-view__field">
+            <span class="order-view__field-label">Файл чертежа</span>
+            <span class="order-view__field-value"><a href="${safeUrl(drawing.file_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a></span>
+          </div>
+        </div>`) : '';
+
+      // --- Состав карточками
+      const compHtml = `
+        <section class="order-items">
+          <div class="order-items__title">Состав <span class="order-items__count">${components.length}</span></div>
+          ${components.length === 0
+            ? '<div class="order-items__empty">В расчёте нет компонентов</div>'
+            : `<div class="order-items__list">
+              ${components.map(c => {
+                const price = c.modification_price !== null && c.modification_price !== undefined
+                  ? parseFloat(c.modification_price) : parseFloat(c.price);
+                const qty = parseFloat(c.quantity) || 0;
+                const mPct = parseFloat(c.item_markup_pct) || 0;
+                const mRub = parseFloat(c.item_markup_rub) || 0;
+                const base = price * qty;
+                const lineTotal = base + base * mPct / 100 + mRub;
+                const marks = [];
+                if (mPct) marks.push(`${mPct > 0 ? '+' : ''}${mPct}%`);
+                if (mRub) marks.push(`${mRub > 0 ? '+' : ''}${money(mRub)}`);
+                return `
+                  <div class="order-item">
+                    <div class="order-item__top">
+                      <span class="order-item__article font-mono">${esc(c.article) || '—'}</span>
+                      <span class="order-item__sum">${money(lineTotal)}</span>
+                    </div>
+                    <div class="order-item__name">${esc(c.component_name)}</div>
+                    <div class="order-item__calc">
+                      <span>${money(price)}</span>
+                      <span class="order-item__times">×</span>
+                      <span>${qty}</span>
+                      ${c.category_name ? `<span class="order-item__tag">${esc(c.category_name)}</span>` : ''}
+                      ${marks.length ? `<span class="order-item__tag order-item__tag--markup">${marks.join(' · ')}</span>` : ''}
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>`}
+        </section>
+      `;
 
       Modal.open({
-        title: `📐 Расчёт: ${drawing.name}`,
+        title: drawing.name,
         wide: true,
-        body: `
-          ${drawing.file_path ? `
-            <div style="margin-bottom:16px;padding:12px;background:var(--bg-card);border-radius:8px;border:1px solid var(--border)">
-              ${['jpg','jpeg','png','webp'].includes(drawing.file_type) 
-                ? `<img src="${drawing.file_path}" style="max-height:180px;border-radius:6px;display:block;margin:0 auto">`
-                : `<div style="text-align:center"><span style="font-size:1.5rem">📄</span> <a href="${drawing.file_path}" target="_blank" style="color:var(--accent-teal)">Открыть чертёж →</a></div>`
-              }
-            </div>
-          ` : ''}
-          
-          <div style="margin-bottom:12px;color:var(--text-secondary);font-size:0.85rem">
-            ${drawing.author_name ? `Автор: <strong>${drawing.author_name}</strong> · ` : ''}
-            Дата: <strong>${new Date(drawing.created_at).toLocaleDateString('ru-RU')}</strong> · 
-            Компонентов: <strong>${components.length}</strong>
-          </div>
-
-          ${components.length > 0 ? `
-            <div class="table-wrapper" style="max-height:350px;overflow-y:auto">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th></th>
-                    <th>Компонент</th>
-                    <th class="text-right">Цена</th>
-                    <th class="text-center">Кол-во</th>
-                    <th class="text-right">+%</th>
-                    <th class="text-right">+₽</th>
-                    <th class="text-right">Итого</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${rows.join('')}
-                </tbody>
-              </table>
-            </div>
-
-            <div style="margin-top:16px;padding:16px;background:var(--bg-card);border-radius:10px;border:1px solid var(--border)">
-              <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-                <span style="color:var(--text-secondary)">Сумма компонентов</span>
-                <span style="font-weight:500">${Table.formatMoney(baseTotal)}</span>
-              </div>
-              <div style="display:flex;justify-content:space-between;margin-bottom:8px">
-                <span style="color:var(--text-secondary)">Наценки позиций</span>
-                <span style="font-weight:500;color:var(--accent-teal)">+${Table.formatMoney(markupTotal)}</span>
-              </div>
-              <div style="display:flex;justify-content:space-between;padding-top:10px;border-top:2px solid var(--accent-teal)">
-                <span style="font-weight:700;font-size:1.05rem">ИТОГО</span>
-                <span style="font-weight:700;font-size:1.15rem;color:var(--accent-teal)">${Table.formatMoney(grandTotal)}</span>
-              </div>
-            </div>
-          ` : '<div class="empty-state"><div class="empty-state-text">Нет компонентов</div></div>'}
-        `,
+        className: 'modal-comp',
+        autoFocus: false,
+        body: `${headHtml}${totalsHtml}${fileHtml}${compHtml}`,
         footer: `
           <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
-          ${API.can('calculator', 'view') ? `<button class="btn btn-primary" onclick="Modal.close(); App.navigateTo('calculator?drawing=${drawingId}&client=${this.clientId}');">📐 Открыть в калькуляторе</button>` : ''}
+          ${API.can('calculator', 'view') ? `<button class="btn btn-primary" onclick="Modal.close();App.navigateTo('calculator?drawing=${drawingId}&client=${this.clientId}')">🧮 В калькуляторе</button>` : ''}
         `,
       });
+
+      this._viewCalcId = drawingId;
     } catch (err) { Toast.error(err.message); }
+  },
+
+  /** Раскрытие/сворачивание блоков карточки расчёта. */
+  isGroupOpen(name) {
+    return isCardGroupOpen(this, name);
+  },
+
+  toggleGroup(button, name) {
+    return toggleCardGroup(this, button, name);
   },
 
   // =================== ТАЙМЛАЙН ===================

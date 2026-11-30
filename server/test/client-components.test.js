@@ -50,6 +50,10 @@ function makeSandbox(overrides = {}) {
   // в браузере helpers лежат на window и видны как глобальные
   sandbox.esc = sandbox.window.esc;
   sandbox.safeUrl = sandbox.window.safeUrl;
+  sandbox.copyButton = sandbox.window.copyButton;
+  sandbox.phoneLinks = sandbox.window.phoneLinks;
+  sandbox.toggleCardGroup = sandbox.window.toggleCardGroup;
+  sandbox.isCardGroupOpen = sandbox.window.isCardGroupOpen;
   sandbox.fullArticle = sandbox.window.fullArticle;
   sandbox.COPY_ICON = sandbox.window.COPY_ICON;
   sandbox.copyButton = sandbox.window.copyButton;

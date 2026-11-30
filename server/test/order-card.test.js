@@ -44,6 +44,8 @@ function loadOrdersPage(overrides = {}) {
   sandbox.COPY_ICON = sandbox.window.COPY_ICON;
   sandbox.copyButton = sandbox.window.copyButton;
   sandbox.phoneLinks = sandbox.window.phoneLinks;
+  sandbox.toggleCardGroup = sandbox.window.toggleCardGroup;
+  sandbox.isCardGroupOpen = sandbox.window.isCardGroupOpen;
   vm.runInContext(
     fs.readFileSync(path.join(clientDir, 'pages/orders.js'), 'utf8')
       + '\n;globalThis.OrdersPage = OrdersPage;',
@@ -312,6 +314,8 @@ test('карточка клиента: заказ открывается той 
   sandbox.COPY_ICON = sandbox.window.COPY_ICON;
   sandbox.copyButton = sandbox.window.copyButton;
   sandbox.phoneLinks = sandbox.window.phoneLinks;
+  sandbox.toggleCardGroup = sandbox.window.toggleCardGroup;
+  sandbox.isCardGroupOpen = sandbox.window.isCardGroupOpen;
   vm.runInContext(
     fs.readFileSync(path.join(clientDir, 'pages/orders.js'), 'utf8') + '\n;globalThis.OrdersPage = OrdersPage;',
     sandbox
@@ -359,7 +363,7 @@ function loadProposalsPage(overrides = {}) {
   for (const helper of ['components/escape.js', 'components/article.js']) {
     vm.runInContext(fs.readFileSync(path.join(clientDir, helper), 'utf8'), sandbox);
   }
-  for (const key of ['esc', 'safeUrl', 'COPY_ICON', 'copyButton', 'phoneLinks']) {
+  for (const key of ['esc', 'safeUrl', 'COPY_ICON', 'copyButton', 'phoneLinks', 'toggleCardGroup', 'isCardGroupOpen']) {
     sandbox[key] = sandbox.window[key];
   }
   vm.runInContext(
@@ -478,4 +482,258 @@ test('карточка КП: деньги и статус перехода в з
   assert.match(converted.footer, /Перейти к заказу/);
   assert.ok(!/В заказ<|✅ В заказ/.test(converted.footer), 'повторно переводить не предлагаем');
   assert.match(converted.body, /переведено в заказ/);
+});
+
+/* ---------- Карточка чертежа: состав карточками вместо 8 колонок ---------- */
+
+function loadDrawingsPage(overrides = {}) {
+  const sandbox = {
+    window: {}, console,
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    Table: {
+      formatMoney: v => `${Number(v).toFixed(2)} ₽`,
+      formatMoneyRaw: v => Number(v).toFixed(2),
+      formatDate: v => String(v || '').slice(0, 10),
+      statusBadge: s => `<span class="badge badge-${s}">${s}</span>`,
+      renderDrawingMetadata: () => '',
+      loading: () => '', emptyState: () => '', actionBtn: () => '',
+      viewIcon: '', editIcon: '', deleteIcon: '',
+    },
+    API: { can: () => true, isAdmin: () => true, get: async () => ({}), post: async () => ({}), ...overrides.api },
+    Toast: { error: () => {}, success: () => {}, info: () => {} },
+    Modal: { open: () => {}, close: () => {} },
+    ConfirmDialog: { delete: async () => true },
+    App: { navigateTo: () => {} },
+    ...overrides.globals,
+  };
+  vm.createContext(sandbox);
+  for (const helper of ['components/escape.js', 'components/article.js']) {
+    vm.runInContext(fs.readFileSync(path.join(clientDir, helper), 'utf8'), sandbox);
+  }
+  for (const key of ['esc', 'safeUrl', 'COPY_ICON', 'copyButton', 'phoneLinks', 'fullArticle', 'toggleCardGroup', 'isCardGroupOpen']) {
+    sandbox[key] = sandbox.window[key];
+  }
+  vm.runInContext(
+    fs.readFileSync(path.join(clientDir, 'pages/drawings.js'), 'utf8') + '\n;globalThis.DrawingsPage = DrawingsPage;',
+    sandbox
+  );
+  return sandbox.DrawingsPage;
+}
+
+const baseDrawing = {
+  id: 1,
+  name: 'Полуприцеп 9.5 м — комплект освещения 24В',
+  client_id: 1,
+  client_name: 'ООО «ТрансПрицеп»',
+  client_phone: '+7 (495) 741-22-08',
+  client_email: 'buy@transpricep.ru',
+  author_name: 'Администратор',
+  created_at: '2026-11-14T15:56:53.975Z',
+  description: 'Базовый комплект',
+  notes: null,
+  clients: [{ client_id: 1, client_name: 'ООО «ТрансПрицеп»', price: { total: 15651.5 } }],
+  price: {
+    subtotal: 13610, levelMarkupPct: 15, levelMarkupAmount: 2041.5,
+    globalMarkupPct: 0, globalMarkupRub: 0, globalMarkupPctAmount: 0,
+    fixedPrice: null, total: 15651.5, fixedWithoutBom: false,
+  },
+  components: [
+    { article: 'БК-102', component_name: 'Блок коммутации 24В', category_name: 'Блок коммутации', price: '2150.00', modification_price: null, quantity: '1.00', item_markup_pct: '0.00', item_markup_rub: '0.00' },
+    { article: 'ГФ-202', component_name: 'Фонарь габаритный', category_name: 'Фонари', price: '720.00', modification_price: '600.00', modification_code: '01', quantity: '6.00', item_markup_pct: '5.00', item_markup_rub: '0.00' },
+  ],
+};
+
+test('карточка чертежа: состав карточками, а не таблицей на 8 колонок', async () => {
+  let modal = null;
+  const page = loadDrawingsPage({
+    api: { get: async () => baseDrawing },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.openDrawingModal(1);
+
+  assert.equal(modal.className, 'modal-comp', 'тот же плотный вид, что у заказа и КП');
+  assert.equal(modal.autoFocus, false);
+  assert.equal(modal.title, baseDrawing.name);
+  assert.ok(!/<table/.test(modal.body), 'таблицы состава нет — на телефоне она уезжала за экран');
+  assert.match(modal.body, /order-items__list/);
+  // две строки состава + одна строка привязанного клиента
+  assert.equal((modal.body.match(/class="order-item"/g) || []).length, 3);
+  assert.match(modal.body, /БК-102/);
+  assert.match(modal.body, /Блок коммутации 24В/);
+  assert.match(modal.body, /order-view__total/, 'итог в шапке');
+});
+
+test('карточка чертежа: база состава в карточке равна базе в расчёте сервера', async () => {
+  // Сервер считает subtotal через bomSubtotalFromRows: база + наценки позиций.
+  // Клиент должен считать так же, иначе на экране одна база, а в итоге другая.
+  let modal = null;
+  const page = loadDrawingsPage({
+    api: { get: async () => baseDrawing },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.openDrawingModal(1);
+
+  // 2150*1 + 600*6*1.05 = 2150 + 3780 = 5930
+  assert.match(modal.body, /Базовые цены состава[^<]*<\/span><span>5930\.00 ₽/,
+    'в базе состава учтены наценки позиций');
+  assert.match(modal.body, /Наценка уровня \(15%\)/, 'ставка уровня — числом');
+  assert.match(modal.body, /2041\.50 ₽/);
+});
+
+test('карточка чертежа: телефон клиента и цены по клиентам свёрнуты', async () => {
+  let modal = null;
+  const page = loadDrawingsPage({
+    api: { get: async () => baseDrawing },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.openDrawingModal(1);
+
+  const tels = [...modal.body.matchAll(/href="tel:([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(tels, ['+74957412208']);
+  assert.match(modal.body, /mailto:buy@transpricep\.ru/);
+  assert.match(modal.body, /id="drawing-prices" hidden/, 'цены по клиентам свёрнуты');
+});
+
+test('карточка чертежа: пустой состав, фикс без BOM и архив', async () => {
+  const noComponents = {
+    ...baseDrawing,
+    components: [],
+    price: { ...baseDrawing.price, subtotal: 5000, levelMarkupPct: 0, levelMarkupAmount: 0, total: 5000, fixedWithoutBom: true, fixedPrice: 5000 },
+  };
+  let modal = null;
+  const page = loadDrawingsPage({
+    api: { get: async () => noComponents },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+  await page.openDrawingModal(1);
+  assert.match(modal.body, /order-items__empty/, 'пустой состав — понятная плашка');
+  assert.match(modal.body, /без BOM/);
+  assert.match(modal.body, /5000\.00 ₽/);
+
+  // В архиве: нет кнопки калькулятора, есть возврат
+  let archived = null;
+  const page2 = loadDrawingsPage({
+    api: { get: async () => ({ ...baseDrawing, archived_at: '2026-11-20' }) },
+    globals: { Modal: { open: o => { archived = o; }, close: () => {} } },
+  });
+  await page2.openDrawingModal(1);
+  assert.match(archived.body, /В архиве/);
+  assert.match(archived.footer, /Вернуть из архива/);
+  assert.ok(!/калькулятор/i.test(archived.footer), 'из архива в калькулятор не отправляем');
+});
+
+/* ---------- Карточка расчёта в карточке клиента ---------- */
+
+function loadClientProfilePage(overrides = {}) {
+  const sandbox = {
+    window: {}, console,
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    Table: {
+      formatMoney: v => `${Number(v).toFixed(2)} ₽`,
+      formatMoneyRaw: v => Number(v).toFixed(2),
+      formatDate: v => String(v || '').slice(0, 10),
+      statusBadge: s => `<span class="badge badge-${s}">${s}</span>`,
+      renderDrawingMetadata: () => '',
+      loading: () => '', emptyState: () => '', actionBtn: () => '',
+      viewIcon: '', editIcon: '', deleteIcon: '',
+    },
+    API: { can: () => true, isAdmin: () => true, get: async () => ({ data: [] }), post: async () => ({}), ...overrides.api },
+    Toast: { error: () => {}, success: () => {}, info: () => {} },
+    Modal: { open: () => {}, close: () => {} },
+    ConfirmDialog: { delete: async () => true },
+    App: { navigateTo: () => {} },
+    ...overrides.globals,
+  };
+  vm.createContext(sandbox);
+  for (const helper of ['components/escape.js', 'components/article.js']) {
+    vm.runInContext(fs.readFileSync(path.join(clientDir, helper), 'utf8'), sandbox);
+  }
+  for (const key of ['esc', 'safeUrl', 'COPY_ICON', 'copyButton', 'phoneLinks', 'fullArticle', 'toggleCardGroup', 'isCardGroupOpen']) {
+    sandbox[key] = sandbox.window[key];
+  }
+  vm.runInContext(
+    fs.readFileSync(path.join(clientDir, 'pages/client-profile.js'), 'utf8') + '\n;globalThis.ClientProfilePage = ClientProfilePage;',
+    sandbox
+  );
+  return sandbox.ClientProfilePage;
+}
+
+const baseCalculation = {
+  ...baseDrawing,
+  components: [
+    { article: 'БК-102', component_name: 'Блок коммутации 24В', category_name: 'Блок коммутации', price: '2150.00', modification_price: null, quantity: '1.00', item_markup_pct: '0.00', item_markup_rub: '0.00' },
+    { article: 'КМ-503', component_name: 'Кабель монтажный', category_name: 'Кабель', price: '540.00', modification_price: null, quantity: '2.00', item_markup_pct: '0.00', item_markup_rub: '0.00' },
+  ],
+  // серверная цена включает наценку уровня клиента (15%)
+  price: { subtotal: 3630, levelMarkupPct: 15, levelMarkupAmount: 544.5, globalMarkupPct: 0, globalMarkupRub: 0, globalMarkupPctAmount: 0, fixedPrice: null, total: 4174.5, fixedWithoutBom: false },
+};
+
+test('карточка расчёта: состав карточками, итог — серверный с наценкой уровня', async () => {
+  let modal = null;
+  const page = loadClientProfilePage({
+    api: { get: async () => baseCalculation },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+  page.clientId = 1;
+
+  await page.viewCalculation(1);
+
+  assert.equal(modal.className, 'modal-comp');
+  assert.equal(modal.autoFocus, false);
+  assert.ok(!/<table/.test(modal.body), 'таблица на 7 колонок убрана');
+  assert.equal((modal.body.match(/class="order-item"/g) || []).length, 2);
+  assert.match(modal.body, /order-view__money/);
+  // 2150 + 1080 = 3230 база, +15% = 3714.50 — но итог берём у сервера (4174.50)
+  assert.match(modal.body, /Наценка уровня \(15%\)/);
+  assert.match(modal.body, /4174\.50 ₽/);
+  assert.match(modal.footer, /В калькуляторе/);
+});
+
+test('карточка расчёта: итог не пересчитывается в браузере мимо сервера', async () => {
+  // Сервер знает про наценку уровня и фикс-цены — его total и есть истина.
+  let modal = null;
+  const page = loadClientProfilePage({
+    api: { get: async () => ({ ...baseCalculation, price: { ...baseCalculation.price, total: 9999 } }) },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+  page.clientId = 1;
+
+  await page.viewCalculation(1);
+
+  assert.match(modal.body, /9999\.00 ₽/, 'в шапке — серверный итог');
+  assert.match(modal.body, /order-view__money-row--sum[\s\S]*?9999\.00 ₽/, 'в разбивке — тот же итог');
+});
+
+test('карточка расчёта: пустой состав и файл чертежа', async () => {
+  let modal = null;
+  const page = loadClientProfilePage({
+    api: { get: async () => ({ ...baseCalculation, components: [], price: { total: 0 } }) },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+  page.clientId = 1;
+  await page.viewCalculation(1);
+  assert.match(modal.body, /order-items__empty/);
+
+  // Картинка чертежа — в свёрнутом блоке, PDF — просто ссылкой
+  let withImage = null;
+  const page2 = loadClientProfilePage({
+    api: { get: async () => ({ ...baseCalculation, file_path: '/uploads/drawings/1.png', file_type: 'png' }) },
+    globals: { Modal: { open: o => { withImage = o; }, close: () => {} } },
+  });
+  page2.clientId = 1;
+  await page2.viewCalculation(1);
+  assert.match(withImage.body, /id="calc-file" hidden/, 'картинка свёрнута');
+
+  let withPdf = null;
+  const page3 = loadClientProfilePage({
+    api: { get: async () => ({ ...baseCalculation, file_path: '/uploads/drawings/1.pdf', file_type: 'pdf' }) },
+    globals: { Modal: { open: o => { withPdf = o; }, close: () => {} } },
+  });
+  page3.clientId = 1;
+  await page3.viewCalculation(1);
+  assert.match(withPdf.body, /class="order-view__link"[^>]*>Открыть ↗/);
 });

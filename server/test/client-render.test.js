@@ -32,6 +32,11 @@ function loadDrawingsPage(overrides = {}) {
   sandbox.esc = sandbox.window.esc;
   sandbox.safeUrl = sandbox.window.safeUrl;
   sandbox.fullArticle = sandbox.window.fullArticle;
+  sandbox.COPY_ICON = sandbox.window.COPY_ICON;
+  sandbox.copyButton = sandbox.window.copyButton;
+  sandbox.phoneLinks = sandbox.window.phoneLinks;
+  sandbox.toggleCardGroup = sandbox.window.toggleCardGroup;
+  sandbox.isCardGroupOpen = sandbox.window.isCardGroupOpen;
   vm.runInContext(
     fs.readFileSync(path.join(clientDir, 'pages/drawings.js'), 'utf8') + '\n;globalThis.DrawingsPage = DrawingsPage;',
     sandbox

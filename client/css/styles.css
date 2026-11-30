@@ -2085,6 +2085,38 @@ textarea.form-control {
   word-break: break-word;
 }
 
+/* пометка наценки: цветом отделяем от категории */
+.order-item__tag--markup {
+  color: var(--accent-orange, #f97316);
+  background: rgba(249, 115, 22, 0.12);
+}
+
+/* состав пуст */
+.order-items__empty {
+  padding: 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+/* привязка клиента к чертежу: селект и кнопка в одну строку */
+.order-view__link-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.order-view__link-row .form-control {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  font-size: 0.82rem;
+  min-height: 0;
+}
+
 /* пояснение под названием позиции (в КП — описание изделия) */
 .order-item__desc {
   margin-top: 2px;

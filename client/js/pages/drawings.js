@@ -685,243 +685,228 @@ const DrawingsPage = {
   },
 
   // =================== МОДАЛКА КАРТОЧКИ ЧЕРТЕЖА ===================
+  /** Карточка чертежа — тот же каркас, что у заказа и КП.
+   *  Было: таблица состава на 8 колонок (артикул, наименование, категория,
+   *  цена, кол-во, наценка, сумма) — на телефоне она уезжала за экран,
+   *  а «Цены по клиентам» были ещё одной таблицей ниже. */
   async openDrawingModal(drawingId) {
     try {
-      Modal.open({
-        title: 'Загрузка карточки чертежа...',
-        body: Table.loading(),
-        footer: '',
-        wide: true,
-      });
+      Modal.open({ title: 'Загрузка карточки чертежа...', body: Table.loading(), footer: '', wide: true });
 
       const drawing = await API.get(`/drawings/${drawingId}`);
       const components = drawing.components || [];
+      const money = v => Table.formatMoney(v);
 
-      // Подсчет стоимости
+      // --- Стоимость: считаем построчно, как и раньше
+      // subtotalBase — сумма BOM с наценками позиций: ровно как bomSubtotalFromRows
+      // на сервере, иначе в карточке одна база, а в итоге — другая.
       let subtotalBase = 0;
-      let subtotalWithMarkups = 0;
-
       components.forEach(c => {
         const effectivePrice = c.modification_price !== null && c.modification_price !== undefined
           ? parseFloat(c.modification_price) : parseFloat(c.price);
         const base = effectivePrice * parseFloat(c.quantity);
         const markupPct = base * (parseFloat(c.item_markup_pct) || 0) / 100;
         const markupRub = parseFloat(c.item_markup_rub) || 0;
-        const lineTotal = base + markupPct + markupRub;
-        subtotalBase += base;
-        subtotalWithMarkups += lineTotal;
+        subtotalBase += base + markupPct + markupRub;
       });
 
       // Итог считает сервер (цена владельца); резерв — сумма по составу
-      const priceTotal = drawing.price ? parseFloat(drawing.price.total) : subtotalWithMarkups;
+      const priceTotal = drawing.price ? parseFloat(drawing.price.total) : subtotalBase;
       // Цена без BOM: сервер кладёт фикс-цену в базовую, наценок нет
       const fixedWithoutBom = Boolean(drawing.price && drawing.price.fixedWithoutBom);
-
       const dateStr = drawing.created_at ? new Date(drawing.created_at).toLocaleString('ru-RU') : '—';
       const clientName = drawing.client_name || 'Не привязан';
-
-      // Цены по клиентам: у каждого может быть своя фикс-цена или наценка
       const linkedClients = drawing.clients || [];
       const canEditDrawings = API.can('drawings', 'edit');
+
+      // Повторное открытие не должно схлопывать раскрытые блоки
+      const overlay = document.getElementById('modal-overlay');
+      const cardOpen = Boolean(overlay && overlay.style.display === 'flex');
+      const same = cardOpen && String(this._viewDrawingId) === String(drawingId);
+      if (!same || !this._openGroups) this._openGroups = new Set();
+
+      const chevron = `<svg class="order-view__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+      // --- Шапка: название, клиент, итог. Главное — до прокрутки.
+      const headHtml = `
+        <div class="order-view__head">
+          <div class="order-view__head-main">
+            <div class="order-view__number">${esc(drawing.name)}${canEditDrawings
+              ? `<button class="copy-btn" title="Переименовать чертёж" aria-label="Переименовать чертёж" onclick="DrawingsPage.renameDrawing(${drawing.id})">✏️</button>` : ''}</div>
+            <div class="order-view__badges">
+              ${drawing.client_id
+                ? `<a href="#" class="client-link" style="font-size:0.85rem;font-weight:600" onclick="event.preventDefault();Modal.close();App.navigateTo('client-profile',${drawing.client_id})">${esc(clientName)}</a>`
+                : '<span class="order-view__date">Без клиента</span>'}
+              ${drawing.approval_id ? `<span class="order-view__date">📋 из согласования</span>` : ''}
+              ${drawing.archived_at ? '<span class="badge badge-cancelled">В архиве</span>' : ''}
+            </div>
+          </div>
+          <div class="order-view__total">
+            <span class="order-view__total-label">${linkedClients.length > 0 ? 'Цена владельца' : 'Итого'}</span>
+            ${money(priceTotal)}
+          </div>
+        </div>
+      `;
+
+      // --- Клиент и контакты: телефон и почта — сразу, без перехода
+      const contactLine = [
+        phoneLinks(drawing.client_phone),
+        drawing.client_email ? `<a href="mailto:${esc(drawing.client_email)}" class="order-view__contact">✉️ ${esc(drawing.client_email)}</a>` : '',
+      ].filter(Boolean).join('');
+      const authorHtml = `
+        <div class="order-view__people">
+          <div class="order-view__person">
+            <span class="order-view__person-label">Клиент</span>
+            ${drawing.client_id
+              ? `<a href="#" class="client-link order-view__person-name" onclick="event.preventDefault();Modal.close();App.navigateTo('client-profile',${drawing.client_id})">${esc(clientName)}</a>`
+              : '<div class="order-view__person-name">Не привязан</div>'}
+            ${contactLine ? `<div class="order-view__contacts">${contactLine}</div>` : ''}
+          </div>
+          <div class="order-view__person">
+            <span class="order-view__person-label">Автор</span>
+            <div class="order-view__person-name">${esc(drawing.author_name) || '—'}</div>
+            <div class="order-view__note">${dateStr}</div>
+          </div>
+        </div>
+      `;
+
+      // --- Деньги: база, наценка уровня, итог — раньше это было мелким шрифтом
+      const p = drawing.price || {};
+      const levelPct = Number(p.levelMarkupPct) || 0;
+      const totalsHtml = `
+        <div class="order-view__money">
+          <div class="order-view__money-row"><span>Базовые цены состава${fixedWithoutBom ? ' (без BOM)' : ''}</span><span>${money(fixedWithoutBom ? p.subtotal : subtotalBase)}</span></div>
+          ${levelPct ? `<div class="order-view__money-row"><span>Наценка уровня (${levelPct}%)</span><span>${money(p.levelMarkupAmount)}</span></div>` : ''}
+          ${Number(p.globalMarkupPct) ? `<div class="order-view__money-row"><span>Наценка ${Number(p.globalMarkupPct)}%</span><span>${money(p.globalMarkupPctAmount)}</span></div>` : ''}
+          ${Number(p.globalMarkupRub) ? `<div class="order-view__money-row"><span>Наценка, ₽</span><span>${money(p.globalMarkupRub)}</span></div>` : ''}
+          <div class="order-view__money-row order-view__money-row--sum"><span>Итого</span><span>${money(priceTotal)}</span></div>
+        </div>
+      `;
+
+      const descHtml = drawing.description ? `<div class="order-view__comment">${esc(drawing.description)}</div>` : '';
+      const notesHtml = drawing.notes ? `<div class="order-view__comment">📝 ${esc(drawing.notes)}</div>` : '';
+
+      // --- Состав: карточками. Восемь колонок на телефоне нечитаемы.
+      const compHtml = `
+        <section class="order-items">
+          <div class="order-items__title">Состав <span class="order-items__count">${components.length}</span></div>
+          ${components.length === 0
+            ? '<div class="order-items__empty">В чертеже нет добавленных компонентов</div>'
+            : `<div class="order-items__list">
+              ${components.map((c, idx) => {
+                const effectivePrice = c.modification_price !== null && c.modification_price !== undefined
+                  ? parseFloat(c.modification_price) : parseFloat(c.price);
+                const qty = parseFloat(c.quantity) || 0;
+                const markupPct = parseFloat(c.item_markup_pct) || 0;
+                const markupRub = parseFloat(c.item_markup_rub) || 0;
+                const lineTotal = effectivePrice * qty * (1 + markupPct / 100) + markupRub;
+
+                const marks = [];
+                if (markupPct !== 0) marks.push(`${markupPct > 0 ? '+' : ''}${markupPct}%`);
+                if (markupRub !== 0) marks.push(`${markupRub > 0 ? '+' : ''}${money(markupRub)}`);
+                const article = fullArticle(c.article, c.modification_code, c.modification_full_article);
+
+                return `
+                  <div class="order-item">
+                    <div class="order-item__top">
+                      <span class="order-item__article font-mono">${esc(article) || '—'}</span>
+                      <span class="order-item__sum">${money(lineTotal)}</span>
+                    </div>
+                    <div class="order-item__name">${esc(c.component_name)}${c.modification_name ? ` · ${esc(c.modification_name)}` : ''}</div>
+                    <div class="order-item__calc">
+                      <span>${money(effectivePrice)}</span>
+                      <span class="order-item__times">×</span>
+                      <span>${qty}</span>
+                      ${c.category_name ? `<span class="order-item__tag">${esc(c.category_name)}</span>` : ''}
+                      ${marks.length ? `<span class="order-item__tag order-item__tag--markup">наценка ${marks.join(' · ')}</span>` : ''}
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>`}
+        </section>
+      `;
+
+      // --- Цены по клиентам: карточками, блок свёрнут, если клиент один
       const priceRows = linkedClients.map(c => {
-        const p = c.price || {};
-        const isFixed = p.fixedPrice !== null && p.fixedPrice !== undefined;
+        const cp = c.price || {};
+        const isFixed = cp.fixedPrice !== null && cp.fixedPrice !== undefined;
         const markupPct = parseFloat(c.markup_pct);
         const markupRub = parseFloat(c.markup_rub) || 0;
         const details = [
           isFixed ? 'фикс.' : null,
           Number.isFinite(markupPct) ? `${markupPct > 0 ? '+' : ''}${markupPct}%` : null,
-          markupRub ? `${markupRub > 0 ? '+' : ''}${Table.formatMoneyRaw(markupRub)}` : null,
+          markupRub ? `${markupRub > 0 ? '+' : ''}${money(markupRub)}` : null,
         ].filter(Boolean).join(' · ') || 'уровень цен';
         return `
-          <tr>
-            <td>
-              <a href="#" class="client-link" onclick="event.preventDefault();Modal.close();App.navigateTo('client-profile', ${c.client_id})">${esc(c.client_name)}</a>
-              <div style="font-size:0.72rem;color:var(--text-muted)">${esc(c.pricing_level_name) || 'уровень не задан'}</div>
-            </td>
-            <td class="text-muted" style="font-size:0.8rem">${details}</td>
-            <td class="text-right" style="font-weight:600;color:var(--accent-teal)">${Table.formatMoney(p.total)}</td>
-            <td class="text-right" onclick="event.stopPropagation()">
-              ${API.can('calculator', 'view') ? `<button class="btn btn-icon btn-sm" title="Открыть в калькуляторе для этого клиента" onclick="DrawingsPage.openInCalculator(${drawing.id}, ${c.client_id})">🧮</button>` : ''}
-              ${canEditDrawings ? `<button class="btn btn-icon btn-sm" title="Наценка и фикс-цена для клиента" onclick="DrawingsPage.openClientPriceModal(${drawing.id}, ${c.client_id})">✏️</button>` : ''}
-              ${canEditDrawings ? `<button class="btn btn-icon btn-sm" title="Отвязать клиента" onclick="DrawingsPage.unlinkClient(${drawing.id}, ${c.client_id})">✖</button>` : ''}
-            </td>
-          </tr>`;
+          <div class="order-item">
+            <div class="order-item__top">
+              <a href="#" class="client-link order-item__article" onclick="event.preventDefault();Modal.close();App.navigateTo('client-profile',${c.client_id})">${esc(c.client_name)}</a>
+              <span class="order-item__sum">${money(cp.total)}</span>
+            </div>
+            <div class="order-item__calc">
+              <span>${details}</span>
+              ${esc(c.pricing_level_name) ? `<span class="order-item__tag">${esc(c.pricing_level_name)}</span>` : ''}
+              <span style="margin-left:auto;display:flex;gap:4px">
+                ${API.can('calculator', 'view') ? `<button class="btn btn-icon btn-sm" title="Открыть в калькуляторе" onclick="DrawingsPage.openInCalculator(${drawing.id}, ${c.client_id})">🧮</button>` : ''}
+                ${canEditDrawings ? `<button class="btn btn-icon btn-sm" title="Наценка и фикс-цена" onclick="DrawingsPage.openClientPriceModal(${drawing.id}, ${c.client_id})">✏️</button>` : ''}
+                ${canEditDrawings ? `<button class="btn btn-icon btn-sm" title="Отвязать клиента" onclick="DrawingsPage.unlinkClient(${drawing.id}, ${c.client_id})">✖</button>` : ''}
+              </span>
+            </div>
+          </div>`;
       }).join('');
 
       const availableClients = (this.clients || []).filter(cl =>
         !linkedClients.some(lc => String(lc.client_id) === String(cl.id)));
-
-      const priceSection = `
-        <div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px;flex-wrap:wrap">
-            <h4 style="margin:0;font-size:0.95rem;font-weight:700;color:var(--text-primary)">
-              Цены по клиентам (${linkedClients.length})
-            </h4>
+      const pricesOpen = this.isGroupOpen('drawing-prices');
+      const pricesHtml = `
+        <div class="order-view__group">
+          <button type="button" class="order-view__disclosure" aria-expanded="${pricesOpen ? 'true' : 'false'}" onclick="DrawingsPage.toggleGroup(this, 'drawing-prices')">
+            <span>Цены по клиентам (${linkedClients.length})</span>${chevron}
+          </button>
+          <div class="order-view__group-body" id="drawing-prices"${pricesOpen ? '' : ' hidden'}>
+            ${linkedClients.length === 0
+              ? '<div class="order-items__empty">Чертёж не привязан к клиентам — цена считается по уровню, зафиксированному в чертеже</div>'
+              : `<div class="order-items__list">${priceRows}</div>`}
             ${canEditDrawings && availableClients.length > 0 ? `
-              <div style="display:flex;gap:6px;align-items:center">
-                <select class="form-control" id="drawing-link-client" style="width:auto;padding:5px 10px;font-size:0.82rem">
-                  <option value="">Привязать клиента...</option>
+              <div class="order-view__link-row">
+                <select class="form-control" id="drawing-link-client">
+                  <option value="">Привязать клиента…</option>
                   ${availableClients.map(cl => `<option value="${cl.id}">${esc(cl.name)}</option>`).join('')}
                 </select>
                 <button class="btn btn-secondary btn-sm" onclick="DrawingsPage.linkClient(${drawing.id})">＋</button>
-              </div>
-            ` : ''}
-          </div>
-          ${linkedClients.length === 0 ? `
-            <div style="padding:14px;text-align:center;color:var(--text-muted);background:var(--bg-tertiary);border-radius:10px;font-size:0.85rem">
-              Чертёж не привязан к клиентам — цена считается по уровню, зафиксированному в чертеже
-            </div>
-          ` : `
-            <div class="table-wrapper">
-              <table class="data-table">
-                <thead><tr><th>Клиент</th><th>Наценка / фикс.</th><th class="text-right">Цена</th><th class="text-right"></th></tr></thead>
-                <tbody>${priceRows}</tbody>
-              </table>
-            </div>
-          `}
-        </div>
-      `;
-
-      const bodyHtml = `
-        <div style="display:flex;flex-direction:column;gap:18px">
-          <!-- Верхняя карточка чертежа -->
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;background:var(--bg-tertiary);padding:16px 20px;border-radius:12px;flex-wrap:wrap;gap:12px">
-            <div>
-              <div style="display:flex;align-items:center;gap:10px">
-                <span style="font-size:1.5rem">📐</span>
-                <h3 style="margin:0;font-size:1.25rem;font-weight:700;color:var(--text-primary)">${esc(drawing.name)}</h3>
-                ${canEditDrawings ? `<button class="btn btn-icon btn-sm" title="Переименовать чертёж" onclick="DrawingsPage.renameDrawing(${drawing.id})">✏️</button>` : ''}
-              </div>
-              <div style="margin-top:8px;display:flex;gap:14px;flex-wrap:wrap;font-size:0.85rem;color:var(--text-secondary)">
-                <span>👤 Клиент: 
-                  ${drawing.client_id ? `
-                    <a href="#" class="client-link" style="font-weight:600" onclick="Modal.close();App.navigateTo('client-profile', ${drawing.client_id})">
-                      ${esc(clientName)}
-                    </a>
-                  ` : '<span class="text-muted">Без клиента</span>'}
-                </span>
-                ${(drawing.clients || []).length > 0 ? `
-                  <span>👥 Привязан: ${drawing.clients.map(c => `<a href="#" class="client-link" onclick="Modal.close();App.navigateTo('client-profile', ${c.client_id})">${esc(c.client_name)}</a>${parseFloat(c.markup_pct) ? ` (+${parseFloat(c.markup_pct)}%)` : ''}`).join(', ')}</span>
-                ` : ''}
-                ${drawing.approval_id ? `<span>📋 Из согласования #${drawing.approval_id} · ${esc(drawing.approval_status) || ''}</span>` : ''}
-                <span>👨‍💼 Автор: <strong>${esc(drawing.author_name) || '—'}</strong></span>
-                <span>📅 Создан: <strong>${dateStr}</strong></span>
-              </div>
-              ${drawing.description ? `<p style="margin-top:8px;font-size:0.85rem;color:var(--text-secondary);line-height:1.4">${esc(drawing.description)}</p>` : ''}
-              ${drawing.notes ? `<div style="margin-top:10px;padding:10px 14px;background:var(--bg-card);border-left:3px solid var(--accent-teal);border-radius:8px;font-size:0.85rem;color:var(--text-secondary);white-space:pre-wrap;max-width:520px">📝 ${esc(drawing.notes)}</div>` : ''}
-            </div>
-
-            <!-- Итоговый блок стоимости -->
-            <div style="text-align:right;background:var(--bg-card);padding:12px 18px;border-radius:10px;border:1px solid var(--border)">
-              <div style="font-size:0.75rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px">
-                ${linkedClients.length > 0 ? 'Цена владельца' : 'Итоговая стоимость'}
-              </div>
-              <div style="font-size:1.35rem;font-weight:800;color:var(--accent-teal);margin-top:2px">
-                ${Table.formatMoney(priceTotal)}
-              </div>
-              <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px">
-                Базовая: ${Table.formatMoney(fixedWithoutBom && drawing.price ? drawing.price.subtotal : subtotalBase)}${fixedWithoutBom ? ' · без BOM' : ''}
-              </div>
-            </div>
-          </div>
-
-          ${priceSection}
-
-          <!-- Таблица состава компонентов (BOM) -->
-          <div>
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-              <h4 style="margin:0;font-size:0.95rem;font-weight:700;color:var(--text-primary)">
-                Состав чертежа (${components.length} позиций)
-              </h4>
-            </div>
-            
-            ${components.length === 0 ? `
-              <div style="padding:20px;text-align:center;color:var(--text-muted);background:var(--bg-tertiary);border-radius:10px">
-                В чертеже нет добавленных компонентов
-              </div>
-            ` : `
-              <div class="table-wrapper" style="max-height:300px;overflow-y:auto">
-                <table class="data-table">
-                  <thead>
-                    <tr>
-                      <th style="width:40px">#</th>
-                      <th>Артикул</th>
-                      <th>Наименование компонента</th>
-                      <th>Категория</th>
-                      <th class="text-right">Цена за ед.</th>
-                      <th class="text-center">Кол-во</th>
-                      <th class="text-center">Наценка</th>
-                      <th class="text-right">Сумма</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    ${components.map((c, idx) => {
-                      const effectivePrice = c.modification_price !== null && c.modification_price !== undefined
-                        ? parseFloat(c.modification_price) : parseFloat(c.price);
-                      const base = effectivePrice * parseFloat(c.quantity);
-                      const markupPct = parseFloat(c.item_markup_pct) || 0;
-                      const markupRub = parseFloat(c.item_markup_rub) || 0;
-                      const lineTotal = base * (1 + markupPct / 100) + markupRub;
-
-                      let markupLabel = '—';
-                      if (markupPct !== 0 && markupRub !== 0) {
-                        markupLabel = `${markupPct > 0 ? '+' : ''}${markupPct}% / ${markupRub > 0 ? '+' : ''}${Table.formatMoney(markupRub)}`;
-                      } else if (markupPct !== 0) {
-                        markupLabel = `${markupPct > 0 ? '+' : ''}${markupPct}%`;
-                      } else if (markupRub !== 0) {
-                        markupLabel = `${markupRub > 0 ? '+' : ''}${Table.formatMoney(markupRub)}`;
-                      }
-
-                      return `
-                        <tr>
-                          <td style="color:var(--text-muted)">${idx + 1}</td>
-                          <td><span class="font-mono" style="color:var(--accent-teal);font-size:0.8rem">${esc(fullArticle(c.article, c.modification_code, c.modification_full_article) || '—')}</span></td>
-                          <td><strong>${esc(c.component_name)}</strong>${c.modification_name ? `<div style="font-size:0.75rem;color:var(--text-muted);margin-top:1px">${esc(c.modification_name)}</div>` : ''}</td>
-                          <td><span class="badge" style="background:var(--bg-tertiary);color:var(--text-secondary)">${esc(c.category_name) || '—'}</span></td>
-                          <td class="text-right">${Table.formatMoney(c.modification_price !== null && c.modification_price !== undefined ? c.modification_price : c.price)}</td>
-                          <td class="text-center">${c.quantity}</td>
-                          <td class="text-center" style="font-size:0.8rem;color:${markupPct < 0 || markupRub < 0 ? '#ef4444' : markupPct > 0 || markupRub > 0 ? '#22c55e' : 'var(--text-muted)'}">
-                            ${markupLabel}
-                          </td>
-                          <td class="text-right font-mono" style="font-weight:600">${Table.formatMoney(lineTotal)}</td>
-                        </tr>
-                      `;
-                    }).join('')}
-                  </tbody>
-                </table>
-              </div>
-            `}
-          </div>
-        </div>
-      `;
-
-      const footerHtml = `
-        <div style="display:flex;justify-content:space-between;width:100%;align-items:center">
-          <div>
-            ${API.can('drawings', 'delete') ? (drawing.archived_at
-              ? `<button class="btn btn-secondary btn-sm" onclick="DrawingsPage.restoreDrawing(${drawing.id})">♻️ Вернуть из архива</button>`
-              : `<button class="btn btn-danger btn-sm" onclick="DrawingsPage.deleteDrawing(${drawing.id})">📥 В архив</button>`) : ''}
-          </div>
-          <div style="display:flex;gap:8px">
-            <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
-            ${drawing.archived_at ? '' : `<button class="btn btn-primary" onclick="DrawingsPage.openInCalculator(${drawing.id}, ${drawing.client_id || 'null'})">
-              🧮 Открыть в калькуляторе
-            </button>`}
+              </div>` : ''}
           </div>
         </div>
       `;
 
       Modal.open({
-        title: `Карточка чертежа: ${esc(drawing.name)}`,
-        body: bodyHtml,
-        footer: footerHtml,
+        title: drawing.name,
         wide: true,
+        className: 'modal-comp',
+        autoFocus: false,
+        body: `${headHtml}${authorHtml}${totalsHtml}${descHtml}${notesHtml}${compHtml}${pricesHtml}`,
+        footer: `
+          <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
+          ${API.can('drawings', 'delete') ? (drawing.archived_at
+            ? `<button class="btn btn-secondary" onclick="Modal.close();DrawingsPage.restoreDrawing(${drawing.id})">♻️ Вернуть из архива</button>`
+            : `<button class="btn btn-danger" onclick="Modal.close();DrawingsPage.deleteDrawing(${drawing.id})">📥 В архив</button>`) : ''}
+          ${drawing.archived_at ? '' : `<button class="btn btn-primary" onclick="DrawingsPage.openInCalculator(${drawing.id}, ${drawing.client_id || 'null'})">🧮 В калькулятор</button>`}
+        `,
       });
 
+      this._viewDrawingId = drawingId;
     } catch (err) {
       Toast.error('Ошибка загрузки чертежа: ' + err.message);
     }
+  },
+
+  /** Раскрытие/сворачивание блоков карточки чертежа. */
+  isGroupOpen(name) {
+    return isCardGroupOpen(this, name);
+  },
+
+  toggleGroup(button, name) {
+    return toggleCardGroup(this, button, name);
   },
 
   // =================== ЦЕНЫ ПО КЛИЕНТАМ ===================
