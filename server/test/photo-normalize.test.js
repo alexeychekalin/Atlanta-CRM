@@ -328,6 +328,11 @@ test('скрипт для старых фото: бэкап, проверка, �
   assert.ok(backupIndex > 0 && backupIndex < normalizeIndex, 'сначала бэкап, потом нормализация');
   assert.match(script, /photo-backup/);
 
+  // Копии оригиналов копятся с каждым прогоном и валят диск — нужна ротация
+  assert.match(script, /KEEP_BACKUPS/, 'нет ограничения числа бэкапов оригиналов');
+  assert.match(script, /--keep/, 'нет способа задать число бэкапов');
+  assert.match(script, /async function pruneBackups/, 'нет функции очистки старых бэкапов');
+
   // После переименования .png → .jpg ссылки в базе должны обновиться
   assert.match(script, /async function updateReferences/);
   assert.match(script, /UPDATE \$\{table\} SET \$\{column\} = \$1 WHERE \$\{column\} = \$2/);

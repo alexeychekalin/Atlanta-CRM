@@ -289,7 +289,11 @@ npm run db:normalize-photos -- --dry-run   # посмотреть, скольк�
 npm run db:normalize-photos                # сделать: оригиналы уйдут в server/.photo-backup/<дата>
 npm run db:normalize-photos -- --all       # + файлы в uploads/images, на которые нет ссылок в базе
 npm run db:normalize-photos -- --restore=server/.photo-backup/<дата>   # вернуть оригиналы
+npm run db:normalize-photos -- --keep=5    # держать 5 старых папок (по умолчанию 2; 0 — не чистить)
 ```
+
+  Папка бэкапа по объёму почти равна самим фото, поэтому после успешного прогона
+  старые папки удаляются — иначе диск заполняется за несколько запусков.
 
   В демо те же команды — с префиксом `demo:` (`npm run demo:normalize-photos`).
 - Повторный запуск безопасен: у нормализованных файлов в EXIF стоит метка `atlanta-normalized-v2`,

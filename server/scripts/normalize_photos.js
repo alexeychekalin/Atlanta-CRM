@@ -6,12 +6,15 @@
  *   npm run db:normalize-photos                  # сделать (с бэкапом)
  *   npm run db:normalize-photos -- --all         # + файлы в uploads/images без ссылок в базе
  *   npm run db:normalize-photos -- --restore=server/.photo-backup/<папка>
+ *   npm run db:normalize-photos -- --keep=5      # сколько папок бэкапа держать
  *
  * Что делает: прозрачность → белый, обрезает однотонные поля, вписывает
  * изделие в белый квадрат. Фото сохраняется как JPEG: PNG/WebP-оригиналы
  * получают расширение .jpg, ссылки в базе обновляются на новый путь.
  * Оригиналы складываются в .photo-backup/<дата>, оттуда их можно вернуть
- * флагом --restore.
+ * флагом --restore. Папки бэкапа весят столько же, сколько сами фото, поэтому
+ * после успешного прогона остаются только последние (по умолчанию 2 старые +
+ * текущая); --keep=0 отключает чистку, --keep=N меняет глубину.
  *
  * Повторный запуск безопасен: уже нормализованные файлы пропускаются,
  * поэтому скрипт можно смело гонять после массовой загрузки фото.
@@ -37,6 +40,14 @@ const DRY_RUN = has('dry-run');
 const NO_BACKUP = has('no-backup');
 const INCLUDE_ORPHANS = has('all');
 const RESTORE_DIR = valueOf('restore');
+// Копии оригиналов весят столько же, сколько сами фото, и без чистки копятся
+// с каждым запуском: 100+ МБ на прогон — так диск и закончился.
+const KEEP_BACKUPS = (() => {
+  const raw = valueOf('keep');
+  if (raw === null) return 2;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n >= 0 ? n : 2;
+})();
 
 /** Таблицы, где лежат фото изделий. Старые базы могут не иметь части таблиц. */
 const PHOTO_SOURCES = [
@@ -242,7 +253,33 @@ async function main() {
       console.log('📦 Бэкап не понадобился: менять было нечего');
     } else {
       console.log(`↩️  Вернуть оригиналы: npm run db:normalize-photos -- --restore=${backupDir}`);
+      await pruneBackups(backupDir);
     }
+  }
+}
+
+/**
+ * Оставить KEEP_BACKUPS последних копий, остальные удалить.
+ * Копия = папка .photo-backup/<дата>, внутри — оригиналы всех фото,
+ * то есть по объёму почти равно самим uploads. Без чистки каждый прогон
+ * кладёт на диск ещё 100+ МБ.
+ * Текущую папку не трогаем никогда: из неё ещё может понадобиться --restore.
+ */
+async function pruneBackups(currentDir) {
+  if (KEEP_BACKUPS <= 0) return;
+  let names;
+  try {
+    names = await fs.promises.readdir(BACKUP_ROOT);
+  } catch {
+    return;
+  }
+  // Имена — даты вида 2026-11-21_09-35-32, лексикографический порядок = хронологический
+  const dirs = names.filter(name => name !== path.basename(currentDir)).sort();
+  const extra = dirs.length - KEEP_BACKUPS;
+  if (extra <= 0) return;
+  for (const name of dirs.slice(0, extra)) {
+    await fs.promises.rm(path.join(BACKUP_ROOT, name), { recursive: true, force: true });
+    console.log(`🧹 Удалён старый бэкап оригиналов: ${name}`);
   }
 }
 
