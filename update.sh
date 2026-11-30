@@ -169,8 +169,8 @@ fi
 # и в браузере это снова «Unexpected character…». Проверяем действующую
 # конфигурацию, а не файл в репозитории: правки в /etc/nginx живут отдельно.
 if command -v nginx >/dev/null 2>&1; then
-  NGINX_LIMIT="$(nginx -T 2>/dev/null | grep -A200 'server_name' \
-    | grep -m1 'client_max_body_size' | awk '{print $2}' || true)"
+  NGINX_LIMIT="$(nginx -T 2>/dev/null | grep -E '^[[:space:]]*client_max_body_size' \
+    | head -1 | sed -E 's/.*client_max_body_size[[:space:]]+([^;]+);.*/\1/' || true)"
   if [ -n "$NGINX_LIMIT" ]; then
     log "nginx: лимит загрузки ${NGINX_LIMIT}"
   else
