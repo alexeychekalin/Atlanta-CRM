@@ -93,33 +93,52 @@ const DashboardPage = {
     try {
       const data = await API.get('/dashboard' + this._query());
       const kpi = data.kpi;
-      const monthKpi = this.month ? `${kpi.total_orders} за месяц` : 'за всё время';
+      const active = parseInt(kpi.new_orders) + parseInt(kpi.in_progress_orders);
+      const live = parseInt(kpi.total_orders) - parseInt(kpi.cancelled_orders);
+      const cancelledShare = SummaryTiles.cancelledShare(kpi.cancelled_orders, kpi.total_orders);
 
       container.innerHTML = `
         <div class="report-period">${this._periodCaption()}</div>
 
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">Заказов</div>
-            <div class="kpi-value">${kpi.total_orders}</div>
-            <div class="kpi-sub">Активных: ${parseInt(kpi.new_orders) + parseInt(kpi.in_progress_orders)}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Сумма</div>
-            <div class="kpi-value">${Table.formatMoney(kpi.total_amount)}</div>
-            <div class="kpi-sub">${monthKpi}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Комиссия</div>
-            <div class="kpi-value">${Table.formatMoney(kpi.total_commission)}</div>
-            <div class="kpi-sub">Агентская</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Клиенты</div>
-            <div class="kpi-value">${kpi.total_clients}</div>
-            <div class="kpi-sub">Всего в базе</div>
-          </div>
+        <!-- Те же плотные плитки, что в отчётах: одна цифра — одна плитка.
+             «Итого» здесь не нужно: total в базе равен subtotal, а НДС
+             начисляется сверху и показан полосой ниже. -->
+        <div class="summary-tiles">
+          ${SummaryTiles.tile({
+            label: 'Заказов',
+            value: kpi.total_orders,
+            sub: `активных: ${active}`,
+            tone: 'blue',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Сумма без НДС',
+            value: Table.formatMoneyRaw(kpi.total_amount),
+            sub: `средний чек ${SummaryTiles.average(kpi.total_amount, live)}`,
+            tone: 'green',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Комиссия',
+            value: Table.formatMoneyRaw(kpi.total_commission),
+            sub: Number(kpi.total_subtotal) > 0
+              ? `${SummaryTiles.percent(Number(kpi.total_commission) / Number(kpi.total_subtotal) * 100)} от суммы`
+              : 'нет заказов',
+            tone: 'violet',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Клиенты',
+            value: kpi.total_clients,
+            sub: Number(kpi.cancelled_orders)
+              ? `отмен: ${kpi.cancelled_orders} (${cancelledShare})`
+              : 'всего в базе',
+            tone: 'amber',
+          })}
         </div>
+        ${SummaryTiles.vatStrip({
+          net: kpi.total_subtotal,
+          vat: kpi.total_vat,
+          gross: Number(kpi.total_subtotal) + Number(kpi.total_vat),
+          rate: Table.getVATSettings().rate,
+        })}
 
         <div class="charts-grid">
           <div class="card">
@@ -236,32 +255,42 @@ const DashboardPage = {
       const totalAmount = clients.reduce((s, c) => s + parseFloat(c.total_amount), 0);
       const totalCommission = clients.reduce((s, c) => s + parseFloat(c.total_commission), 0);
       const withStatus = clients.filter(c => c.status_name).length;
+      const activeClients = clients.filter(c => parseInt(c.total_orders) > 0).length;
 
       container.innerHTML = `
         <div class="report-period">${this._periodCaption()}</div>
 
-        <!-- KPI -->
-        <div class="kpi-grid">
-          <div class="kpi-card">
-            <div class="kpi-label">Клиентов</div>
-            <div class="kpi-value">${data.total_clients}</div>
-            <div class="kpi-sub">Со статусом: ${withStatus}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Заказов</div>
-            <div class="kpi-value">${totalOrders}</div>
-            <div class="kpi-sub">${this.month ? 'За выбранный месяц' : 'По всем клиентам'}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Оборот</div>
-            <div class="kpi-value">${Table.formatMoney(totalAmount)}</div>
-            <div class="kpi-sub">Сумма заказов</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Комиссия</div>
-            <div class="kpi-value">${Table.formatMoney(totalCommission)}</div>
-            <div class="kpi-sub">Итого агентская</div>
-          </div>
+        <!-- Те же плитки, что на «Общем»: Оборот и Комиссия больше не
+             повторяют друг друга формулировкой «Сумма заказов»/«Итого»,
+             вместо них — то, чего на экране не было: активные клиенты
+             и доля комиссии. -->
+        <div class="summary-tiles">
+          ${SummaryTiles.tile({
+            label: 'Клиентов',
+            value: data.total_clients,
+            sub: `со статусом: ${withStatus}`,
+            tone: 'amber',
+          })}
+          ${SummaryTiles.tile({
+            label: 'С заказами',
+            value: activeClients,
+            sub: this.month ? 'за выбранный месяц' : 'за всё время',
+            tone: 'blue',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Оборот',
+            value: Table.formatMoneyRaw(totalAmount),
+            sub: `${totalOrders} ${this._plural(totalOrders, 'заказ', 'заказа', 'заказов')}`,
+            tone: 'green',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Комиссия',
+            value: Table.formatMoneyRaw(totalCommission),
+            sub: totalAmount > 0
+              ? `${SummaryTiles.percent(totalCommission / totalAmount * 100)} от оборота`
+              : 'нет заказов',
+            tone: 'violet',
+          })}
         </div>
 
         <!-- Статусы клиентов -->

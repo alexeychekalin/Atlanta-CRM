@@ -2952,6 +2952,116 @@ input.search-clear-host,
 }
 
 /* =============================================
+   SUMMARY TILES (плотные цифры: отчёты, дашборд)
+   ============================================= */
+/* 4 крупные KPI-карточки занимали пол-экрана и дублировали суммы.
+   Здесь одна плитка — одна цифра: подпись сверху мелко, значение крупно,
+   приписка мелко снизу. Никаких minmax(220px) и отступов в 24px. */
+.summary-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.summary-tile {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  border-left: 3px solid var(--border-color);
+  min-width: 0;
+}
+
+.summary-tile--green { border-left-color: var(--accent-teal); }
+.summary-tile--blue { border-left-color: #3b82f6; }
+.summary-tile--amber { border-left-color: #f59e0b; }
+.summary-tile--violet { border-left-color: #8b5cf6; }
+.summary-tile--red { border-left-color: #ef4444; }
+
+.summary-tile__label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.7rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.summary-tile__icon { font-size: 0.8rem; }
+
+.summary-tile__value {
+  margin-top: 2px;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.summary-tile--green .summary-tile__value { color: var(--accent-teal); }
+
+.summary-tile__pct {
+  margin-left: 4px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.summary-tile--red .summary-tile__pct { color: #ef4444; }
+
+.summary-tile__sub {
+  margin-top: 1px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Полоса НДС: оборот без НДС → НДС → с НДС. Раньше «с НДС» висело
+   в скобках внутри каждого значения и удваивало высоту карточек. */
+.summary-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-bottom: 16px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-strip__label {
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  margin-right: 2px;
+}
+
+.summary-strip__sep {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.summary-strip__item--total {
+  color: var(--accent-teal);
+  font-weight: 600;
+}
+
+/* =============================================
    DASHBOARD
    ============================================= */
 /* Вкладки + месяц одной строкой на широком экране */
@@ -4150,6 +4260,41 @@ input.search-clear-host,
 
   .report-row {
     padding: 9px 10px;
+  }
+
+  /* === Плотные цифры на телефоне === */
+  /* 2×2 вместо четырёх карточек в столбик: экран не тратится на воздух */
+  .summary-tiles {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+
+  .summary-tile {
+    padding: 8px 10px;
+  }
+
+  .summary-tile__label {
+    font-size: 0.66rem;
+    letter-spacing: 0.2px;
+  }
+
+  .summary-tile__value {
+    font-size: 0.98rem;
+  }
+
+  .summary-tile__sub {
+    font-size: 0.68rem;
+  }
+
+  .summary-strip {
+    padding: 7px 10px;
+    font-size: 0.75rem;
+    gap: 4px 8px;
+    margin-bottom: 12px;
+  }
+
+  .summary-strip__label {
+    font-size: 0.66rem;
   }
 
   /* === Дашборд на телефоне === */

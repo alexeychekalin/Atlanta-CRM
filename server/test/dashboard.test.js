@@ -35,6 +35,8 @@ function loadDashboard(data) {
     },
     Table: {
       formatMoney: v => `${Number(v).toFixed(2)} ₽`,
+      formatMoneyRaw: v => `${Number(v).toFixed(2)}`,
+      getVATSettings: () => ({ enabled: true, rate: 22 }),
       formatDate: v => v,
       statusBadge: s => `<span class="badge">${s}</span>`,
       loading: () => '<div class="loading"></div>',
@@ -46,8 +48,10 @@ function loadDashboard(data) {
   vm.createContext(sandbox);
   vm.runInContext(read('components/escape.js'), sandbox);
   vm.runInContext(read('components/period.js'), sandbox);
+  vm.runInContext(read('components/summary-tiles.js'), sandbox);
   sandbox.esc = sandbox.window.esc;
   sandbox.PeriodPicker = sandbox.window.PeriodPicker;
+  sandbox.SummaryTiles = sandbox.window.SummaryTiles;
 
   const code = read('pages/dashboard.js') + '\n;globalThis.DashboardPage = DashboardPage;';
   vm.runInContext(code, sandbox);
@@ -202,4 +206,61 @@ test('сервер: месяц принимается только настоя�
   }
 
   assert.equal(monthStart('2026-11'), '2026-11-01');
+});
+
+// --- плотные плитки вместо крупных KPI-карточек ------------------------------
+function loadTiles() {
+  const sandbox = {
+    window: {},
+    console,
+    Table: {
+      formatMoneyRaw: v => Number(v).toFixed(2),
+      getVATSettings: () => ({ enabled: true, rate: 22 }),
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(clientDir, 'components/escape.js'), 'utf8'), sandbox);
+  sandbox.esc = sandbox.window.esc;
+  vm.runInContext(fs.readFileSync(path.join(clientDir, 'components/summary-tiles.js'), 'utf8'), sandbox);
+  return sandbox.window.SummaryTiles;
+}
+
+test('плитки: средний чек и доля отмен не делят на ноль', () => {
+  const T = loadTiles();
+  assert.equal(T.average(1000, 4), '250.00');
+  assert.equal(T.average(1000, 0), '—');
+  assert.equal(T.average(0, 1), '0.00');
+  assert.equal(T.cancelledShare(2, 10), '20%');
+  assert.equal(T.cancelledShare(0, 0), '0%');
+});
+
+test('плитки: НДС отдельной полосой, а не в скобках внутри суммы', () => {
+  const T = loadTiles();
+  const strip = T.vatStrip({ net: 1000, vat: 220, gross: 1220, rate: 22 });
+  assert.match(strip, /Без НДС/);
+  assert.match(strip, /НДС 22%/);
+  assert.match(strip, /С НДС/);
+  assert.match(strip, /1220\.00/);
+
+  // без НДС полосы нет вовсе — не рисуем пустой «0.00 ₽»
+  assert.equal(T.vatStrip({ net: 1000, vat: 0, gross: 1000, rate: 0 }), '');
+});
+
+test('плитки: одна плитка — подпись, значение, приписка, без «с НДС» в значении', () => {
+  const T = loadTiles();
+  const tile = T.tile({ label: 'Сумма без НДС', value: '21612.00', sub: 'средний чек 10806.00', tone: 'green' });
+  assert.match(tile, /summary-tile--green/);
+  assert.match(tile, /Сумма без НДС/);
+  assert.match(tile, /21612\.00/);
+  assert.match(tile, /средний чек/);
+  assert.doesNotMatch(tile, /с НДС/);
+  // пустая приписка не оставляет пустую строку
+  assert.doesNotMatch(T.tile({ label: 'Клиенты', value: 7 }), /summary-tile__sub/);
+});
+
+test('плитки: проценты по-русски, ноль без выдуманной доли', () => {
+  const T = loadTiles();
+  assert.equal(T.percent(9.3333), '9,3 %');
+  assert.equal(T.percent(10, 0), '10 %');
+  assert.equal(T.percent(NaN), '—');
 });

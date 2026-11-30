@@ -155,41 +155,64 @@ const ReportsPage = {
       ]);
 
       const s = summary.summary;
-      const money = v => Table.formatMoney(v);
+      // Суммы печатаем без «(с НДС)» в скобках: НДС вынесен отдельной полосой
+      const money = v => Table.formatMoneyRaw(v);
+      const live = Number(s.total_orders) - Number(s.cancelled_count);
+      const commShare = Number(s.total_subtotal) > 0
+        ? `${SummaryTiles.percent(Number(s.total_commission) / Number(s.total_subtotal) * 100)} от суммы`
+        : 'нет заказов';
+      const cancelled = Number(s.cancelled_count) || 0;
 
       container.innerHTML = `
         <div class="report-period">Период: <strong>${esc(this.periodLabel())}</strong></div>
 
-        <!-- Сводные KPI -->
-        <div class="kpi-grid mb-3">
-          <div class="kpi-card">
-            <div class="kpi-label">Всего заказов</div>
-            <div class="kpi-value">${s.total_orders}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Сумма (без комиссии)</div>
-            <div class="kpi-value">${money(s.total_subtotal)}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Комиссия агента</div>
-            <div class="kpi-value">${money(s.total_commission)}</div>
-          </div>
-          <div class="kpi-card">
-            <div class="kpi-label">Итого</div>
-            <div class="kpi-value">${money(s.total_amount)}</div>
-          </div>
+        <!-- Сводные цифры: 4 плитки вместо 4 карточек.
+             «Итого» дублировало «Сумму» (orders.total = subtotal), поэтому
+             четвёртая плитка показывает отмены — то, чего больше нигде нет. -->
+        <div class="summary-tiles">
+          ${SummaryTiles.tile({
+            label: 'Заказов',
+            value: s.total_orders,
+            sub: `в работе: ${Number(s.new_count) + Number(s.in_progress_count)} · готово: ${Number(s.paid_count) + Number(s.completed_count)}`,
+            tone: 'blue',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Сумма без НДС',
+            value: money(s.total_subtotal),
+            sub: `средний чек ${SummaryTiles.average(s.total_subtotal, live)}`,
+            tone: 'green',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Комиссия агента',
+            value: money(s.total_commission),
+            sub: commShare,
+            tone: 'violet',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Отменено',
+            // ноль не разбавляем процентом: «0» и так однозначно
+            value: cancelled
+              ? `${cancelled} <span class="summary-tile__pct">${SummaryTiles.cancelledShare(cancelled, s.total_orders)}</span>`
+              : '0',
+            sub: cancelled ? 'в сумму не входят' : 'ни одного',
+            tone: cancelled ? 'red' : '',
+          })}
         </div>
+        ${SummaryTiles.vatStrip({
+          net: s.total_subtotal,
+          vat: s.total_vat,
+          gross: Number(s.total_subtotal) + Number(s.total_vat),
+          rate: s.vat_rate,
+        })}
 
-        <!-- Статусы -->
-        <div class="card mb-3">
-          <div class="card-header"><div class="card-title">Распределение по статусам</div></div>
-          <div class="report-statuses">
-            <div class="badge badge-new">Новые: ${s.new_count}</div>
-            <div class="badge badge-in_progress">В работе: ${s.in_progress_count}</div>
-            <div class="badge badge-paid">Оплачены: ${s.paid_count}</div>
-            <div class="badge badge-completed">Выполнены: ${s.completed_count}</div>
-            <div class="badge badge-cancelled">Отменены: ${s.cancelled_count}</div>
-          </div>
+        <!-- Статусы: одной строкой чипсов, без отдельной карточки-заголовка.
+             Порядок и суммы те же, что в плитке «Заказов», — цифры сходятся. -->
+        <div class="report-statuses mb-3">
+          <span class="badge badge-new">Новые: ${s.new_count}</span>
+          <span class="badge badge-in_progress">В работе: ${s.in_progress_count}</span>
+          <span class="badge badge-paid">Оплачены: ${s.paid_count}</span>
+          <span class="badge badge-completed">Выполнены: ${s.completed_count}</span>
+          <span class="badge badge-cancelled">Отменены: ${s.cancelled_count}</span>
         </div>
 
         <!-- По клиентам -->

@@ -37,6 +37,8 @@ router.get('/summary', auth, async (req, res) => {
         COALESCE(SUM(o.subtotal) FILTER (WHERE o.status <> 'cancelled'), 0) as total_subtotal,
         COALESCE(SUM(o.commission_amount) FILTER (WHERE o.status <> 'cancelled'), 0) as total_commission,
         COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0) as total_amount,
+        COALESCE(SUM(o.vat_amount) FILTER (WHERE o.status <> 'cancelled'), 0) as total_vat,
+        COALESCE(MAX(o.vat_rate), 0) as vat_rate,
         COUNT(CASE WHEN o.status = 'new' THEN 1 END) as new_count,
         COUNT(CASE WHEN o.status = 'in_progress' THEN 1 END) as in_progress_count,
         COUNT(CASE WHEN o.status = 'paid' THEN 1 END) as paid_count,
