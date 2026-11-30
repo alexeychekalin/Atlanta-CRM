@@ -779,73 +779,86 @@ git status --short        # должно быть пусто
 ### База не поднимается: «the database system is in recovery mode»
 
 Postgres не пускает никого — ни CRM, ни миграции. Это состояние базы, а не
-ошибка приложения. Но «подождать» помогает не всегда: у сообщения есть две
-разные причины, и вторая сама не пройдёт.
+ошибка приложения. Причин две, и они требуют разного:
 
-**Сначала проверьте, кто вообще отвечает.** `systemctl status postgresql` тут
-бесполезен: это служебная обёртка Debian, она показывает `active (exited)`
-даже когда сам сервер баз не запущен. Смотреть надо на кластер:
+**1. Забитый диск (самая частая).** Если раздел занят на 100%, Postgres не
+может записать WAL, уходит в recovery и не выходит из него. На 100% не
+пишется даже его собственный лог, поэтому в логе будет тишина и кажется, что
+база просто «висит».
+
+**2. Обычное восстановление после сбоя.** Идёт само, минуты.
+
+Проверять надо в этом порядке:
 
 ```bash
-pg_lsclusters
-# Ver Cluster Port Status Owner    Data directory              Log file
-# 16  main    5432 online postgres /var/lib/postgresql/16/main  /var/log/postgresql/postgresql-16-main.log
+df -h /                          # свободное место на разделе с базой
+pg_lsclusters                    # Status: online / down
+sudo tail -60 /var/log/postgresql/postgresql-*-main.log
 ```
 
-`Status` должен быть `online`. Если `down` — `sudo systemctl start postgresql@16-main`
-(номер версии берите из вывода `pg_lsclusters`).
+`systemctl status postgresql` здесь бесполезен: это служебная обёртка
+Debian, она показывает `active (exited)` всегда — даже когда баз не
+запущено ни одной. Смотреть надо на кластер в `pg_lsclusters`.
 
-**Дальше — по тексту ошибки:**
+#### Диск занят на 100%
 
-| Сообщение | Что значит | Что делать |
-|---|---|---|
-| `the database system is starting up` | обычное восстановление после сбоя (crash recovery) | подождать; минуты |
-| `the database system is in recovery mode` | идёт восстановление, но по другому сценарию | смотреть лог, см. ниже |
-| `not yet accepting connections` + `Consistent recovery state has not been yet reached` | база в **archive recovery** — режим резервной копии/реплики | см. ниже, сама не выйдет |
-
-Последнее сообщение Postgres выдаёт только в archive recovery — в обычном
-восстановлении после сбоя его не бывает. Значит, в каталоге данных лежит файл
-`standby.signal` или `recovery.signal`, и база ждёт журнал (WAL), которого у
-неё нет. Ждать можно бесконечно.
-
-Смотреть, на чём она встала:
+Освободите место (сначала смотрите, что занимает — удаляйте осознанно):
 
 ```bash
+sudo du -xh /var/lib/postgresql --max-depth=1 | sort -h   # WAL и данные
+sudo du -xh /opt/atlanta-crm/backups | sort -h            # старые бэкапы
+sudo du -xh /opt/atlanta-crm/server/uploads | sort -h     # загруженные файлы
+sudo journalctl --disk-usage
+sudo journalctl --vacuum-size=200M     # системный журнал, безопасно
+sudo apt-get clean                      # кэш пакетов, безопасно
+```
+
+Бэкапы и загруженные файлы удалять не спешите — их можно перенести на другой
+раздел. Освободили хотя бы 1–2 ГБ — поднимайте базу:
+
+```bash
+sudo systemctl start postgresql@17-main     # версия из первой колонки pg_lsclusters
+pg_lsclusters                               # Status: online
+sudo -u postgres psql -tAc 'SELECT 1'       # 1
+```
+
+Если кластер не стартует даже с местом на диске — смотрите лог: там будет
+причина (`could not write to file`, `No space left on device`, повреждённый
+сегмент WAL).
+
+⚠️ Если после нехватки места база не запускается и в логе есть `invalid
+checkpoint` / `could not locate a valid checkpoint record` — каталог данных
+повреждён. Единственный путь — восстановление из резервной копии (раздел
+«Восстановление из бэкапа»). Не удаляйте `/var/lib/postgresql/*/main`.
+
+#### «not yet accepting connections» / «Consistent recovery state has not been yet reached»
+
+Так Postgres отвечает **только в archive recovery** — когда в каталоге данных
+лежит `standby.signal` (реплика) или `recovery.signal` (восстановление из
+архива). В обычном восстановлении после сбоя он говорит «the database system
+is starting up». Ждать в этом случае бесполезно — база ждёт журнал, которого
+у неё нет.
+
+```bash
+sudo ls -la /var/lib/postgresql/*/main/*.signal
 sudo tail -100 /var/log/postgresql/postgresql-*-main.log
-ls -la /var/lib/postgresql/*/main/*.signal
-sudo -u postgres /usr/lib/postgresql/16/bin/pg_controldata /var/lib/postgresql/16/main | head -8
 ```
 
-В логе будет одно из двух:
-
-- `waiting for WAL segment ... to become available` или ошибки `restore_command` —
-  база ждёт архивный журнал, которого нет;
-- `entering standby mode` и дальше тишина — она реплика и ждёт первичный сервер.
-
-**Если это реплика, а первичного сервера больше нет** (обычный случай для
-одиночного сервера: файл остался от настройки репликации или от развёртывания
-из резервной копии), её надо сделать самостоятельной базой. Данные при этом
-сохраняются полностью:
+- `waiting for WAL segment ... to become available`, ошибки `restore_command`
+  → журнала нет, восстановить нечего, поднимайте из резервной копии;
+- `entering standby mode` и дальше тишина → база осталась репликой, а
+  первичного сервера больше нет. Её можно сделать самостоятельной, данные
+  сохранятся полностью:
 
 ```bash
-# убедитесь, что standby действительно не за кем следовать
-sudo -u postgres grep -E 'primary_conninfo|restore_command' /var/lib/postgresql/16/main/postgresql.auto.conf
-
-sudo -u postgres /usr/lib/postgresql/16/bin/pg_ctl promote -D /var/lib/postgresql/16/main
-```
-
-`pg_ctl: server promotes` — и через пару секунд `psql ... -tAc 'SELECT 1'`
-отвечает `1`. Проверить, что база стала обычной:
-
-```bash
+sudo -u postgres /usr/lib/postgresql/17/bin/pg_ctl promote -D /var/lib/postgresql/17/main
 sudo -u postgres psql -tAc 'SELECT pg_is_in_recovery()'   # f
 ```
 
-**Если журнала не хватает и восстановить нечего** — поднимайте базу из
-резервной копии (см. «Восстановление из бэкапа» ниже). Обновление до этого
-момента запускать бессмысленно.
+Версию (`17`) берите из `pg_lsclusters`. Делать `promote` в случае нехватки
+WAL нельзя — база выйдет несогласованной.
 
-Когда `SELECT 1` отвечает `1`:
+#### Когда база поднялась
 
 ```bash
 sudo systemctl start atlanta-crm
@@ -853,11 +866,13 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/health   # 20
 cd /opt/atlanta-crm && git checkout -- server/src/db/catalog/catalog.json && git pull && sudo ./update.sh
 ```
 
-Начиная с версии с шагом «0.1 • Проверка базы» `update.sh` проверяет базу
-**до** остановки CRM: база не отвечает — скрипт выходит с сообщением «База не
-принимает запросы — обновление остановлено, CRM не тронута» и ничего не
-выключает. А `trap` поднимает CRM обратно, если сбой случился уже после
-остановки сервиса.
+`/api/health` возвращает `503`, когда приложение живо, а база нет: сам
+эндпоинт делает `SELECT 1`. Так что `503` — это не «CRM упала», а «CRM ждёт
+базу». `000` — приложение ещё не поднялось, подождите несколько секунд.
+
+`update.sh` проверяет диск (шаг «0.0») и базу (шаг «0.1») **до** остановки
+CRM: проблема есть — скрипт выходит с подсказками и ничего не выключает. А
+`trap` поднимает CRM обратно, если сбой случился уже после остановки сервиса.
 
 ### Загрузка файлов падает: «Unexpected character at line 1 column 1 of the JSON data»
 

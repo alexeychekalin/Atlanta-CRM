@@ -102,11 +102,41 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   [ "$DIRTY" != "0" ] && warn "Незакоммиченных изменений: ${DIRTY} — git reset --hard их сотрёт (update.sh — нет)"
 fi
 
+# 0.0 Свободное место. Забитый под ноль диск валит Postgres: он не может
+# записать WAL, уходит в recovery и не выходит из него, — а на 100% занятом
+# разделе не пишется даже лог Postgres, чтобы это увидеть. Проверяем первым.
+echo -e "${CYAN}━━━ 0.0 • Проверка диска ━━━${NC}"
+DISK_LOW=0
+DISK_REPORT=""
+for _p in "$APP_DIR" /var/lib/postgresql /var/log; do
+  [ -d "$_p" ] || continue
+  _avail="$(df -Pm "$_p" 2>/dev/null | awk 'NR==2 {print $4}')"
+  case "$_avail" in
+    ''|*[!0-9]*) continue ;;
+  esac
+  _use="$(df -P "$_p" 2>/dev/null | awk 'NR==2 {print $5}')"
+  DISK_REPORT="${DISK_REPORT}    ${_p}: свободно ${_avail} МБ, занято ${_use}\n"
+  [ "$_avail" -lt 512 ] && DISK_LOW=1
+done
+if [ "$DISK_LOW" = "1" ]; then
+  warn "На диске почти нет места:"
+  echo -e "$DISK_REPORT"
+  warn "Postgres не может писать WAL и не поднимется, пока место не освободят."
+  warn "Что занимает место:"
+  warn "  sudo du -xh /var/lib/postgresql --max-depth=1 | sort -h   # WAL и данные"
+  warn "  sudo du -xh ${APP_DIR}/backups | sort -h                  # старые бэкапы"
+  warn "  sudo du -xh ${APP_DIR}/server/uploads | sort -h           # загруженные файлы"
+  warn "  sudo journalctl --disk-usage ; sudo journalctl --vacuum-size=200M"
+  warn "  sudo apt-get clean                                        # кэш пакетов"
+  warn "Освободили — поднимите базу и повторите обновление:"
+  warn "  pg_lsclusters ; sudo systemctl start postgresql@<версия>-main"
+  exit 1
+fi
+log "Место на диске есть"
+
 # 0.1 База отвечает? Проверяем ДО остановки сервиса.
-# «the database system is in recovery mode» — Postgres поднимается после
-# перезагрузки или падения. Пока он не готов, миграции запускать нельзя,
-# а гасить работающую CRM из-за этого бессмысленно: сайт и сотрудники
-# останутся ни с чем.
+# Пока база не готова, миграции запускать нельзя, а гасить работающую CRM
+# бессмысленно: сайт и сотрудники останутся ни с чем.
 echo -e "${CYAN}━━━ 0.1 • Проверка базы ━━━${NC}"
 # psql принимает строку подключения целиком, вместе с паролем и host.
 DB_URL="$(grep -E '^DATABASE_URL=' "$APP_DIR/server/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
@@ -132,19 +162,34 @@ fi
 
 if [ "$DB_READY" != "1" ]; then
   warn "База не принимает запросы — обновление остановлено, CRM не тронута"
-  if echo "$DB_ERROR" | grep -qiE 'recovery|not yet accepting'; then
-    warn "Причина: Postgres ещё восстанавливается после перезагрузки или падения."
+
+  # Кластер мог просто не запуститься: systemctl status postgresql этого не
+  # показывает — это обёртка Debian, она всегда active (exited).
+  CLUSTER_DOWN=""
+  if command -v pg_lsclusters >/dev/null 2>&1; then
+    CLUSTER_DOWN="$(pg_lsclusters --no-header 2>/dev/null | awk '$4 != "online" {print $1"-"$2" ("$4")"}')"
+  fi
+
+  if [ -n "$CLUSTER_DOWN" ]; then
+    warn "Кластер Postgres не запущен: ${CLUSTER_DOWN}"
+    warn "  sudo systemctl start postgresql@<версия>-main"
+    warn "  sudo tail -60 /var/log/postgresql/postgresql-*-main.log"
+    warn "Чаще всего причина — кончилось место на диске (df -h)."
+  elif echo "$DB_ERROR" | grep -qiE 'not yet accepting'; then
+    warn "Причина: база в archive recovery (standby.signal/recovery.signal)."
+    warn "  Сама она не выйдет — ждать бесполезно. Смотрите:"
+    warn "  pg_lsclusters ; sudo tail -60 /var/log/postgresql/postgresql-*-main.log"
+    warn "  Разбор: DEPLOY.md, раздел про recovery mode."
+  elif echo "$DB_ERROR" | grep -qi 'recovery'; then
+    warn "Причина: Postgres восстанавливается после перезагрузки или падения."
     warn "  Подождите 1-2 минуты и повторите ./update.sh — выключать CRM не нужно."
-    warn "  Не ожила — смотрите: pg_lsclusters, df -h, лог /var/log/postgresql/"
-    warn "  «in archive recovery» в pg_controldata значит, что база ждёт WAL"
-    warn "  и сама не выйдет: см. DEPLOY.md, раздел про recovery mode."
+    warn "  Не ожила — pg_lsclusters, df -h, лог /var/log/postgresql/"
   elif [ -z "$DB_URL" ]; then
     warn "В server/.env нет DATABASE_URL"
   else
     warn "  Ответ базы: $(echo "$DB_ERROR" | head -1)"
+    warn "  pg_lsclusters ; sudo tail -60 /var/log/postgresql/postgresql-*-main.log"
   fi
-  warn "  systemctl status postgresql --no-pager"
-  warn "  sudo tail -50 /var/log/postgresql/postgresql-*-main.log"
   exit 1
 fi
 log "База отвечает"

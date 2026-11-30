@@ -130,3 +130,27 @@ test('update.sh: распознаёт «not yet accepting connections» как �
   assert.match(script, /pg_lsclusters/, 'не подсказывается, как проверить кластер');
   assert.match(script, /archive recovery|pg_controldata/, 'не сказано про застрявшее восстановление');
 });
+
+test('update.sh: проверяет место на диске раньше базы и сервиса', () => {
+  // Забитый диск — корневая причина: Postgres не может писать WAL, уходит
+  // в recovery и не выходит из него. Проверка должна идти первой.
+  const script = fs.readFileSync(updateScript, 'utf8');
+
+  const disk = script.indexOf('0.0 • Проверка диска');
+  const db = script.indexOf('0.1 • Проверка базы');
+  const stop = script.indexOf('Остановка сервиса');
+  assert.ok(disk > 0, 'нет шага проверки диска');
+  assert.ok(disk < db, 'проверка диска должна идти до проверки базы');
+  assert.ok(disk < stop, 'проверка диска должна идти до остановки сервиса');
+
+  assert.match(script, /df -Pm/, 'нет реального замера свободного места');
+  assert.match(script, /512/, 'нет порога свободного места');
+  assert.match(script, /journalctl --vacuum-size/, 'не подсказывается, как освободить место');
+});
+
+test('update.sh: различает «кластер не запущен» и «идёт восстановление»', () => {
+  const script = fs.readFileSync(updateScript, 'utf8');
+  assert.match(script, /pg_lsclusters/, 'не проверяется состояние кластера');
+  assert.match(script, /Кластер Postgres не запущен/, 'не различается упавший кластер');
+  assert.match(script, /archive recovery/, 'не различается archive recovery');
+});
