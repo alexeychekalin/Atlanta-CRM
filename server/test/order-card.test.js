@@ -1,0 +1,269 @@
+/* Карточка заказа на мобильном: рендер в песочнице.
+
+   Раньше позиции выводились таблицей с min-width:580px — на телефоне она
+   уезжала за экран, и менеджер ловил строки пальцем. Теперь позиции —
+   карточками, а главное (номер, сумма, контакты клиента) стоит в шапке.
+   Тесты фиксируют это поведение, чтобы вёрстка не откатилась обратно. */
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const clientDir = path.join(__dirname, '../../client/js');
+
+function loadOrdersPage(overrides = {}) {
+  const sandbox = {
+    window: {},
+    console,
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    Table: {
+      formatMoney: v => `${Number(v).toFixed(2)} ₽`,
+      formatMoneyRaw: v => Number(v).toFixed(2),
+      formatDate: v => String(v || '').slice(0, 10),
+      statusBadge: s => `<span class="badge badge-${s}">${s}</span>`,
+      loading: () => '',
+      emptyState: () => '',
+      actionBtn: () => '',
+      renderDrawingMetadata: () => '',
+      ...overrides.table,
+    },
+    API: { can: () => true, isAdmin: true, get: async () => ({}), post: async () => ({}), ...overrides.api },
+    Toast: { error: () => {}, success: () => {}, info: () => {} },
+    Modal: { open: () => {}, close: () => {} },
+    ConfirmDialog: { delete: async () => true },
+    App: { navigateTo: () => {} },
+    ...overrides.globals,
+  };
+  vm.createContext(sandbox);
+  for (const helper of ['components/escape.js', 'components/article.js']) {
+    vm.runInContext(fs.readFileSync(path.join(clientDir, helper), 'utf8'), sandbox);
+  }
+  sandbox.esc = sandbox.window.esc;
+  sandbox.safeUrl = sandbox.window.safeUrl;
+  sandbox.COPY_ICON = sandbox.window.COPY_ICON;
+  sandbox.copyButton = sandbox.window.copyButton;
+  vm.runInContext(
+    fs.readFileSync(path.join(clientDir, 'pages/orders.js'), 'utf8')
+      + '\n;globalThis.OrdersPage = OrdersPage;',
+    sandbox
+  );
+  return { page: sandbox.OrdersPage, sandbox };
+}
+
+const baseOrder = {
+  id: 42,
+  order_number: 'З-2026-0042',
+  client_id: 7,
+  client_name: 'ООО «Ромашка»',
+  client_phone: '+7 (985) 964-11-23',
+  client_email: 'buyer@romashka.ru',
+  principal_name: 'Атланта',
+  order_date: '2026-11-20T00:00:00.000Z',
+  status: 'in_progress',
+  subtotal: 10000,
+  vat_rate: 20,
+  vat_amount: 2000,
+  total: 12000,
+  commission_pct: 5,
+  commission_amount: 600,
+  level_markup_pct: 0,
+  items: [
+    {
+      article: 'А.3731.010-01',
+      product_name: 'Фонарь габаритный передний левый',
+      unit_price: 1200,
+      quantity: 5,
+      line_total: 6000,
+    },
+    {
+      article: 'А.3731.010-02',
+      product_name: 'Фонарь габаритный передний правый',
+      unit_price: 1000,
+      quantity: 4,
+      line_total: 4000,
+      no_level_markup: true,
+    },
+  ],
+};
+
+test('карточка заказа: позиции карточками, а не таблицей', async () => {
+  let modal = null;
+  const { page } = loadOrdersPage({
+    api: { get: async () => baseOrder },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewOrder(42);
+
+  assert.ok(modal, 'карточка открылась');
+  assert.equal(modal.className, 'modal-comp', 'плотный вариант модалки, как у компонента');
+  assert.equal(modal.autoFocus, false, 'фокус не прыгает в первое поле');
+
+  // Таблица с min-width не влезает в телефон — её здесь быть не должно
+  assert.ok(!/<table/.test(modal.body), 'позиции не таблицей: на телефоне она уезжает за экран');
+  assert.match(modal.body, /order-items__list/);
+  assert.equal((modal.body.match(/class="order-item"/g) || []).length, 2, 'по карточке на позицию');
+
+  // В карточке позиции: артикул, название, цена × количество, сумма строки
+  assert.match(modal.body, /А\.3731\.010-01/);
+  assert.match(modal.body, /Фонарь габаритный передний левый/);
+  assert.match(modal.body, /1200\.00 ₽/);
+  assert.match(modal.body, /6000\.00 ₽/);
+  assert.match(modal.body, /без наценки/, 'пометка о позиции без наценки сохраняется');
+});
+
+test('карточка заказа: номер, статус и сумма — в шапке', async () => {
+  let modal = null;
+  const { page } = loadOrdersPage({
+    api: { get: async () => baseOrder },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewOrder(42);
+
+  assert.equal(modal.title, 'З-2026-0042', 'номер заказа в заголовке окна');
+  assert.match(modal.titleAction, /class="copy-btn"/, 'номер копируется кнопкой');
+  assert.match(modal.titleAction, /data-copy="З-2026-0042"/);
+
+  // Сумма и статус видны до прокрутки, а не в конце длинной простыни
+  const headEnd = modal.body.indexOf('order-view__people');
+  const totalAt = modal.body.indexOf('order-view__total');
+  assert.ok(totalAt > 0 && totalAt < headEnd, 'итог стоит в шапке, до контактов');
+  assert.match(modal.body, /badge-in_progress/);
+  // в шапке номер дублируется — без кнопки, чтобы не было двух одинаковых
+  assert.match(modal.body, /order-view__number/);
+});
+
+test('карточка заказа: телефон и почта клиента — сразу в карточке', async () => {
+  let modal = null;
+  const { page } = loadOrdersPage({
+    api: { get: async () => baseOrder },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewOrder(42);
+
+  // На телефоне звонок клиенту — типовое действие; уходить в карточку
+  // клиента ради номера телефона не нужно.
+  assert.match(modal.body, /href="tel:\+79859641123"/, 'телефон клиента — ссылка tel:');
+  assert.match(modal.body, /href="mailto:buyer@romashka\.ru"/, 'почта — ссылка mailto:');
+  // и ссылка в карточку клиента осталась
+  assert.match(modal.body, /navigateTo\('client-profile',7\)/);
+});
+
+test('карточка заказа: разбивка суммы без расчётов в голове', async () => {
+  let modal = null;
+  const { page } = loadOrdersPage({
+    api: { get: async () => baseOrder },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewOrder(42);
+
+  assert.match(modal.body, /Сумма позиций/);
+  assert.match(modal.body, /НДС 20%/);
+  assert.match(modal.body, /2000\.00 ₽/, 'сумма НДС');
+  assert.match(modal.body, /Комиссия агента \(5%\)/);
+  assert.match(modal.body, /600\.00 ₽/, 'сумма комиссии');
+});
+
+test('карточка заказа: проценты с базы читаются как числа', async () => {
+  // Postgres отдаёт numeric строками: '7.50' — это 7.5, а не «7.50%»
+  let modal = null;
+  const { page } = loadOrdersPage({
+    api: { get: async () => ({ ...baseOrder, level_markup_pct: '7.50' }) },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewOrder(42);
+
+  assert.match(modal.body, /<span>7\.5%<\/span>/, 'наценка уровня — числом, без хвостовых нулей');
+  assert.ok(!/7\.50%/.test(modal.body), 'лишний ноль из numeric не выводится');
+});
+
+test('карточка заказа: пустые блоки не занимают место', async () => {
+  let modal = null;
+  const order = {
+    ...baseOrder,
+    client_phone: null,
+    client_email: null,
+    vat_rate: 0,
+    vat_amount: 0,
+    commission_amount: 0,
+    comment: null,
+    invoice_number: null,
+    invoice_path: null,
+    payment_date: null,
+    tracking_number: null,
+  };
+  const { page } = loadOrdersPage({
+    api: { get: async () => order },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewOrder(42);
+
+  assert.ok(!/order-view__contacts/.test(modal.body), 'нет контактов — нет пустого блока');
+  assert.match(modal.body, /order-view__note/, 'комиссия выводится отдельно от контактов');
+  assert.ok(!/order-view__group/.test(modal.body), 'нет счёта и доставки — нет свёрнутого блока');
+  assert.ok(!/order-view__comment/.test(modal.body), 'нет комментария — нет плашки');
+  assert.ok(!/href="tel:/.test(modal.body));
+});
+
+test('карточка заказа: счёт свёрнут при открытии, раскрытое переживает перерисовку', async () => {
+  const order = {
+    ...baseOrder,
+    invoice_number: 'СЧ-001',
+    tracking_number: 'RU123456789',
+    payment_date: '2026-11-22T00:00:00.000Z',
+  };
+
+  // Окно «открыто» — так карточка понимает, что её рисуют повторно
+  const overlay = { style: { display: 'none' } };
+  const openModal = () => {
+    let captured = null;
+    const { page } = loadOrdersPage({
+      api: { get: async () => order },
+      globals: {
+        Modal: { open: o => { captured = o; }, close: () => {} },
+        document: { getElementById: id => (id === 'modal-overlay' ? overlay : null), querySelectorAll: () => [] },
+      },
+    });
+    return { page, get modal() { return captured; } };
+  };
+
+  // Первое открытие: карточка новая, блоки свёрнуты
+  const first = openModal();
+  await first.page.viewOrder(42);
+  assert.match(first.modal.body, /id="order-docs" hidden/, 'счёт свёрнут: не занимает экран');
+  assert.match(first.modal.body, /aria-expanded="false"/);
+
+  // Повторная отрисовка той же карточки: раскрытый блок не должен схлопнуться
+  overlay.style.display = 'flex';
+  first.page._openGroups = new Set(['order-docs']);
+  await first.page.viewOrder(42);
+  assert.ok(!/id="order-docs" hidden/.test(first.modal.body), 'раскрытый блок не схлопывается');
+  assert.match(first.modal.body, /aria-expanded="true"/);
+  assert.match(first.modal.body, /СЧ-001/);
+  assert.match(first.modal.body, /RU123456789/);
+});
+
+test('карточка заказа: переключение блока меняет hidden и aria-expanded', async () => {
+  const attrs = {};
+  const body = { hidden: true };
+  const button = { setAttribute: (key, value) => { attrs[key] = value; } };
+  const { page } = loadOrdersPage({
+    globals: { document: { getElementById: () => body, querySelectorAll: () => [] } },
+  });
+
+  page.toggleGroup(button, 'order-docs');
+  assert.ok(page.isGroupOpen('order-docs'), 'блок раскрыт');
+  assert.equal(body.hidden, false);
+  assert.equal(attrs['aria-expanded'], 'true');
+
+  page.toggleGroup(button, 'order-docs');
+  assert.ok(!page.isGroupOpen('order-docs'), 'блок снова свёрнут');
+  assert.equal(body.hidden, true);
+  assert.equal(attrs['aria-expanded'], 'false');
+});

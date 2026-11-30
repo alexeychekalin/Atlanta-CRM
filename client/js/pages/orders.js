@@ -223,60 +223,196 @@ const OrdersPage = {
     this.loadOrders();
   },
 
+  /** Копирование номера/трека: та же иконка, что у артикулов в каталоге. */
+  _copyButton(text, label = 'Номер') {
+    return window.copyButton(text, label);
+  },
+
   async viewOrder(id) {
     try {
       const order = await API.get(`/orders/${id}`);
+      const canEdit = API.can('orders', 'edit');
 
-      // Блок счёта/оплаты/трека
-      const invoiceInfo = (order.invoice_number || order.invoice_path || order.payment_date || order.tracking_number) ? `
-        <div class="grid-2 mb-2" style="margin-top:12px">
-          ${order.invoice_number ? `<div><strong>📄 Счёт:</strong> ${esc(order.invoice_number)} ${order.invoice_path ? `<a href="${esc(order.invoice_path)}" target="_blank" rel="noopener" style="color:var(--accent-teal);font-size:0.85rem">Открыть ↗</a>` : ''}</div>` : ''}
-          ${!order.invoice_number && order.invoice_path ? `<div><strong>📄 Файл счёта:</strong> <a href="${esc(order.invoice_path)}" target="_blank" rel="noopener" style="color:var(--accent-teal)">Открыть ↗</a></div>` : ''}
-          ${order.payment_date ? `<div><strong>💳 Оплата:</strong> <span style="color:var(--accent-green,#22c55e);font-weight:600">${Table.formatDate(order.payment_date)}</span></div>` : ''}
-          ${order.tracking_number ? `<div><strong>🚚 Трек:</strong> <span style="font-family:var(--font-mono,monospace)">${esc(order.tracking_number)}</span></div>` : ''}
+      // Повторное открытие той же карточки (обновление данных) не должно
+      // схлопывать раскрытые блоки и ронять прокрутку в начало.
+      const overlay = document.getElementById('modal-overlay');
+      const cardOpen = Boolean(overlay && overlay.style.display === 'flex');
+      const sameOrder = cardOpen && String(this._viewOrderId) === String(id);
+      if (!sameOrder || !this._openGroups) this._openGroups = new Set();
+      const bodyBefore = document.getElementById('modal-body');
+      const prevScroll = sameOrder && bodyBefore ? bodyBefore.scrollTop : 0;
+
+      const money = v => Table.formatMoney(v);
+      const items = order.items || [];
+      const chevron = `<svg class="order-view__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+      // --- Шапка: номер, статус, сумма. Главное — на первом экране телефона.
+      const commissionPct = Number(order.commission_pct) || 0;
+      const vatRatePct = Number(order.vat_rate) || 0;
+      const headHtml = `
+        <div class="order-view__head">
+          <div class="order-view__head-main">
+            <div class="order-view__number">${esc(order.order_number)}${this._copyButton(order.order_number, 'Номер заказа')}</div>
+            <div class="order-view__badges">
+              ${Table.statusBadge(order.status)}
+              <span class="order-view__date">${Table.formatDate(order.order_date)}</span>
+              ${order.payment_date ? `<span class="order-view__paid">оплачен ${Table.formatDate(order.payment_date)}</span>` : ''}
+            </div>
+          </div>
+          <div class="order-view__total">
+            <span class="order-view__total-label">Итого</span>
+            ${money(order.total)}
+          </div>
         </div>
-      ` : '';
+      `;
+
+      // --- Контакты и участники: клиент, принципал, комиссия, автор.
+      //     Телефон и почта клиента уже приходят в заказе — на телефоне это
+      //     первое, что нужно, чтобы позвонить, не уходя в карточку клиента.
+      const clientLine = [
+        order.client_phone ? `<a href="tel:${esc(String(order.client_phone).replace(/[^\d+]/g, ''))}" class="order-view__contact">📞 ${esc(order.client_phone)}</a>` : '',
+        order.client_email ? `<a href="mailto:${esc(order.client_email)}" class="order-view__contact">✉️ ${esc(order.client_email)}</a>` : '',
+      ].filter(Boolean).join('');
+      const peopleHtml = `
+        <div class="order-view__people">
+          <div class="order-view__person">
+            <span class="order-view__person-label">Клиент</span>
+            <a href="#" class="client-link order-view__person-name" onclick="event.preventDefault();Modal.close();App.navigateTo('client-profile',${order.client_id})">${esc(order.client_name) || '—'}</a>
+            ${clientLine ? `<div class="order-view__contacts">${clientLine}</div>` : ''}
+          </div>
+          <div class="order-view__person">
+            <span class="order-view__person-label">Принципал</span>
+            <div class="order-view__person-name">${esc(order.principal_name) || '—'}</div>
+            ${commissionPct ? `<div class="order-view__note">комиссия ${commissionPct}% · ${money(order.commission_amount)}</div>` : ''}
+          </div>
+        </div>
+      `;
+
+      // --- Деньги: разбивка, которую раньше приходилось считать в голове.
+      const vatRate = vatRatePct;
+      const totalsHtml = `
+        <div class="order-view__money">
+          ${order.subtotal != null ? `<div class="order-view__money-row"><span>Сумма позиций</span><span>${money(order.subtotal)}</span></div>` : ''}
+          ${vatRate ? `<div class="order-view__money-row"><span>в т.ч. НДС ${vatRate}%</span><span>${money(order.vat_amount)}</span></div>` : ''}
+          <div class="order-view__money-row order-view__money-row--sum"><span>Итого</span><span>${money(order.total)}</span></div>
+          ${commissionPct ? `<div class="order-view__money-row"><span>Комиссия агента (${commissionPct}%)</span><span>${money(order.commission_amount)}</span></div>` : ''}
+          ${Number(order.level_markup_pct) ? `<div class="order-view__money-row"><span>Наценка уровня клиента</span><span>${Number(order.level_markup_pct)}%</span></div>` : ''}
+        </div>
+      `;
+
+      // --- Блок «Счёт, оплата, доставка»: свёрнут, если пуст.
+      const hasDocs = order.invoice_number || order.invoice_path || order.payment_date || order.tracking_number;
+      const docsOpen = this.isGroupOpen('order-docs');
+      const docsHtml = hasDocs ? `
+        <div class="order-view__group">
+          <button type="button" class="order-view__disclosure" aria-expanded="${docsOpen ? 'true' : 'false'}" onclick="OrdersPage.toggleGroup(this, 'order-docs')">
+            <span>Счёт и доставка</span>${chevron}
+          </button>
+          <div class="order-view__group-body" id="order-docs"${docsOpen ? '' : ' hidden'}>
+            <div class="order-view__field-grid">
+              ${order.invoice_number || order.invoice_path ? `
+                <div class="order-view__field">
+                  <span class="order-view__field-label">Счёт</span>
+                  <span class="order-view__field-value">${order.invoice_number ? esc(order.invoice_number) : 'файл'}
+                    ${order.invoice_path ? `<a href="${safeUrl(order.invoice_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>` : ''}
+                  </span>
+                </div>` : ''}
+              ${order.payment_date ? `
+                <div class="order-view__field">
+                  <span class="order-view__field-label">Оплата</span>
+                  <span class="order-view__field-value is-success">${Table.formatDate(order.payment_date)}</span>
+                </div>` : ''}
+              ${order.tracking_number ? `
+                <div class="order-view__field">
+                  <span class="order-view__field-label">Трек-номер</span>
+                  <span class="order-view__field-value font-mono">${esc(order.tracking_number)}${this._copyButton(order.tracking_number, 'Трек-номер')}</span>
+                </div>` : ''}
+            </div>
+          </div>
+        </div>` : '';
+
+      // --- Комментарий: свёрнут до двух строк, целиком — в заголовке.
+      const commentHtml = order.comment ? `
+        <div class="order-view__comment">${esc(order.comment)}</div>` : '';
+
+      // --- Позиции: на телефоне таблица уезжала за экран. Теперь карточки:
+      //     артикул и название сверху, цена × количество = сумма строкой ниже.
+      const itemsHtml = `
+        <section class="order-items">
+          <div class="order-items__title">Позиции <span class="order-items__count">${items.length}</span></div>
+          <div class="order-items__list">
+            ${items.map(item => {
+              const qty = Number(item.quantity) || 0;
+              const unit = Number(item.unit_price) || 0;
+              const isDrawing = item.metadata?.type === 'calculator_drawing';
+              const mark = isDrawing ? ' 📐' : (item.is_drawing ? ' 📎' : '');
+              return `
+                <div class="order-item">
+                  <div class="order-item__top">
+                    <span class="order-item__article font-mono">${esc(item.article) || '—'}</span>
+                    <span class="order-item__sum">${money(item.line_total)}</span>
+                  </div>
+                  <div class="order-item__name">${esc(item.product_name)}${mark}</div>
+                  <div class="order-item__calc">
+                    <span>${money(unit)}</span>
+                    <span class="order-item__times">×</span>
+                    <span>${qty}</span>
+                    ${item.no_level_markup ? '<span class="order-item__tag">без наценки</span>' : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        </section>
+      `;
+
+      // --- Чертежи: в свёрнутом виде, чтобы не растягивать карточку.
+      const drawingMeta = Table.renderDrawingMetadata(items);
+      const drawingsOpen = this.isGroupOpen('order-drawings');
+      const drawingsHtml = drawingMeta ? `
+        <div class="order-view__group">
+          <button type="button" class="order-view__disclosure" aria-expanded="${drawingsOpen ? 'true' : 'false'}" onclick="OrdersPage.toggleGroup(this, 'order-drawings')">
+            <span>Состав чертежей</span>${chevron}
+          </button>
+          <div class="order-view__group-body" id="order-drawings"${drawingsOpen ? '' : ' hidden'}>${drawingMeta}</div>
+        </div>` : '';
 
       Modal.open({
-        title: `Заказ ${order.order_number}`,
+        // номер заказа — первым: его ищут и называют в разговоре
+        title: order.order_number,
+        titleAction: this._copyButton(order.order_number, 'Номер заказа'),
         wide: true,
-        body: `
-          <div class="grid-2 mb-2">
-            <div><strong>Клиент:</strong> ${esc(order.client_name) || '—'}</div>
-            <div><strong>Принципал:</strong> ${esc(order.principal_name) || '—'}</div>
-            <div><strong>Дата:</strong> ${Table.formatDate(order.order_date)}</div>
-            <div><strong>Статус:</strong> ${Table.statusBadge(order.status)}</div>
-          </div>
-          ${invoiceInfo}
-          ${order.comment ? `<div class="mb-2"><strong>Комментарий:</strong> ${esc(order.comment)}</div>` : ''}
-          <h4 class="mb-1" style="color:var(--text-secondary)">Позиции заказа</h4>
-          <div class="table-wrapper">
-            <table class="data-table">
-              <thead><tr><th>Артикул</th><th>Название</th><th class="text-right">Цена</th><th class="text-right">Кол-во</th><th class="text-right">Сумма</th></tr></thead>
-              <tbody>
-                ${(order.items || []).map(item => `
-                  <tr>
-                    <td><span class="font-mono" style="color:var(--accent-teal);font-size:0.82rem">${esc(item.article) || '—'}</span></td>
-                    <td title="${esc(item.product_name)}"><span style="display:inline-block;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle">${esc(item.product_name)}${item.metadata?.type === 'calculator_drawing' ? ' 📐' : (item.is_drawing ? ' 📎' : '')}</span></td>
-                    <td class="text-right">${Table.formatMoney(item.unit_price)}${item.no_level_markup ? '<div style="font-size:0.68rem;color:var(--text-muted)">без наценки</div>' : ''}</td>
-                    <td class="text-right">${item.quantity}</td>
-                    <td class="text-right">${Table.formatMoney(item.line_total)}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-          ${Table.renderDrawingMetadata(order.items || [])}
-          <div class="mt-2" style="text-align:right">
-            <div style="font-size:1.15rem">Итого: <strong style="color:var(--accent-teal)">${Table.formatMoney(order.total)}</strong></div>
-            <div style="font-size:0.88rem;color:var(--text-muted);margin-top:4px">в т.ч. комиссия агента (${order.commission_pct}%): ${Table.formatMoney(order.commission_amount)}</div>
-          </div>
+        className: 'modal-comp',
+        autoFocus: false,
+        body: `${headHtml}${peopleHtml}${totalsHtml}${docsHtml}${commentHtml}${itemsHtml}${drawingsHtml}`,
+        footer: `
+          <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
+          ${canEdit ? `<button class="btn btn-primary" onclick="Modal.close();OrdersPage.openEditModal(${order.id})">✏️ Редактировать</button>` : ''}
         `,
-        footer: '<button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>',
       });
+
+      this._viewOrderId = id;
+      if (prevScroll) {
+        const body = document.getElementById('modal-body');
+        if (body) body.scrollTop = prevScroll;
+      }
     } catch (err) {
       Toast.error(err.message);
     }
+  },
+
+  /** Раскрытие/сворачивание блоков карточки; состояние живёт до её закрытия. */
+  isGroupOpen(name) {
+    return Boolean(this._openGroups && this._openGroups.has(name));
+  },
+
+  toggleGroup(button, name) {
+    if (!this._openGroups) this._openGroups = new Set();
+    const body = document.getElementById(name);
+    const open = !this.isGroupOpen(name);
+    if (open) this._openGroups.add(name);
+    else this._openGroups.delete(name);
+    if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (body) body.hidden = !open;
   },
 
   openCreateModal(prefillItems) {

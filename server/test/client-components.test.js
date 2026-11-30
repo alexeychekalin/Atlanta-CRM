@@ -51,6 +51,8 @@ function makeSandbox(overrides = {}) {
   sandbox.esc = sandbox.window.esc;
   sandbox.safeUrl = sandbox.window.safeUrl;
   sandbox.fullArticle = sandbox.window.fullArticle;
+  sandbox.COPY_ICON = sandbox.window.COPY_ICON;
+  sandbox.copyButton = sandbox.window.copyButton;
   return sandbox;
 }
 

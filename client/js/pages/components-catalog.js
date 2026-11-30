@@ -1,21 +1,11 @@
 /* Components Catalog Page — Каталог компонентов */
 const ComponentsCatalogPage = {
-  /** Иконка копирования: маленькая и не мешает читать артикулы глазами. */
-  COPY_ICON: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" ' +
-    'stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/>' +
-    '<path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>',
+  /** Иконка и кнопка копирования — общие (components/escape.js), чтобы
+   *  карточки других разделов не зависели от порядка загрузки страниц. */
+  COPY_ICON: window.COPY_ICON,
 
-  /** Кнопка «скопировать» рядом с артикулом.
-   *  Раньше копирование висело на самом тексте: артикул подсвечивался под
-   *  курсором и мешал вычитывать список. Теперь артикул — обычный текст,
-   *  а копирование — отдельная маленькая кнопка. */
   _copyButton(text, label = 'Артикул') {
-    const value = String(text === null || text === undefined ? '' : text).trim();
-    if (!value) return '';
-    const title = `Скопировать ${label.toLowerCase()}`;
-    return `<button type="button" class="copy-btn" data-copy="${esc(value)}" ` +
-      `data-copy-label="${esc(label)}" title="${esc(title)}" ` +
-      `aria-label="${esc(title)} ${esc(value)}">${this.COPY_ICON}</button>`;
+    return window.copyButton(text, label);
   },
 
   activeTab: 'components',

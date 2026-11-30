@@ -1731,6 +1731,381 @@ textarea.form-control {
   .comp-docs {
     grid-template-columns: 1fr;
   }
+
+  /* карточка заказа: на телефоне контакты и поля — в одну колонку,
+     сумма прижата к номеру, а кнопки копирования крупнее */
+  .order-view__people,
+  .order-view__field-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .order-view__contact {
+    padding: 3px 0;
+    font-size: 0.85rem;
+  }
+
+  .order-view__money {
+    font-size: 0.85rem;
+  }
+
+  .order-view__total {
+    font-size: 1.05rem;
+  }
+
+  .order-items__list {
+    gap: 5px;
+  }
+
+  .order-item {
+    padding: 8px 10px;
+  }
+}
+
+/* =============================================
+   КАРТОЧКА ЗАКАЗА — просмотр
+   Плотная раскладка по образцу карточки компонента: номер и сумма в шапке,
+   контакты и деньги сразу под ней, позиции — карточками, а не таблицей:
+   на телефоне таблица уезжала за экран, и строки приходилось ловить пальцем.
+   ============================================= */
+.order-view__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.order-view__head-main {
+  min-width: 0;
+}
+
+/* номер заказа: моноширинный, как артикулы — по нему ищут и сверяют */
+.order-view__number {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--accent-teal);
+  line-height: 1.3;
+  word-break: break-word;
+}
+
+.order-view__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.order-view__date,
+.order-view__paid {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.order-view__paid {
+  color: var(--accent-green, #22c55e);
+  font-weight: 600;
+}
+
+.order-view__total {
+  flex: none;
+  text-align: right;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--accent-teal);
+  line-height: 1.25;
+}
+
+.order-view__total-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+/* --- клиент, принципал, контакты --- */
+.order-view__people {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.order-view__person {
+  min-width: 0;
+}
+
+.order-view__person-label {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.order-view__person-name {
+  display: inline-block;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.order-view__contacts {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* пояснение под именем принципала: комиссия, ставка */
+.order-view__note {
+  margin-top: 3px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* на телефоне телефон и почта — крупные цели для пальца */
+.order-view__contact {
+  display: block;
+  color: var(--accent-blue, #3b82f6);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-view__contact:hover {
+  text-decoration: underline;
+}
+
+/* --- разбивка суммы --- */
+.order-view__money {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  font-size: 0.82rem;
+}
+
+.order-view__money-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+  color: var(--text-secondary);
+}
+
+.order-view__money-row span:last-child {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.order-view__money-row--sum {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.order-view__money-row--sum span:last-child {
+  color: var(--accent-teal);
+}
+
+/* --- сворачиваемые блоки: счёт, чертежи --- */
+.order-view__group {
+  margin-top: 12px;
+}
+
+.order-view__disclosure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-main);
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.order-view__disclosure:hover {
+  border-color: var(--accent-teal);
+}
+
+.order-view__chev {
+  flex: none;
+  color: var(--text-muted);
+  transition: transform 0.15s;
+}
+
+.order-view__disclosure[aria-expanded='true'] .order-view__chev {
+  transform: rotate(180deg);
+}
+
+.order-view__group-body {
+  padding: 10px 2px 0;
+}
+
+/* поля парами: подпись сверху, значение снизу — читается на узком экране */
+.order-view__field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 14px;
+}
+
+.order-view__field {
+  min-width: 0;
+}
+
+.order-view__field-label {
+  display: block;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.order-view__field-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  word-break: break-word;
+}
+
+.order-view__field-value.is-success {
+  color: var(--accent-green, #22c55e);
+  font-weight: 600;
+}
+
+.order-view__link {
+  font-size: 0.78rem;
+  color: var(--accent-teal);
+}
+
+/* --- комментарий --- */
+.order-view__comment {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-left: 3px solid var(--border-color);
+  background: var(--bg-main);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* --- позиции заказа --- */
+.order-items {
+  margin-top: 16px;
+}
+
+.order-items__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+.order-items__count {
+  padding: 0 7px;
+  border-radius: 10px;
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.order-items__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.order-item {
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-main);
+}
+
+.order-item__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.order-item__article {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--accent-teal);
+  word-break: break-all;
+}
+
+.order-item__sum {
+  flex: none;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.order-item__name {
+  margin-top: 2px;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.order-item__calc {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.order-item__times {
+  opacity: 0.6;
+}
+
+.order-item__tag {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-tertiary);
+  font-size: 0.68rem;
+  line-height: 1.6;
 }
 
 /* =============================================
