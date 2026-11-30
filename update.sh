@@ -19,6 +19,27 @@ err()  { echo -e "${RED}[✗]${NC} $1"; exit 1; }
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 DB_NAME="atlanta_crm"
 
+# Скрипт останавливает CRM в шаге 1 и запускает в шаге 4. Любая ошибка между
+# ними оставляла сервис выключенным: сайт держался на кэше, а в CRM было
+# «502 Bad Gateway». Поэтому при аварийном выходе поднимаем сервис обратно —
+# лучше старая рабочая версия, чем выключенная CRM.
+SERVICE_STOPPED=0
+SERVICE_STARTED=0
+restore_service_on_failure() {
+  local code=$?
+  if [ "$code" -ne 0 ] && [ "$SERVICE_STOPPED" = "1" ] && [ "$SERVICE_STARTED" != "1" ]; then
+    echo ""
+    warn "Обновление прервано — поднимаю CRM обратно на прежней версии"
+    if systemctl start atlanta-crm 2>/dev/null; then
+      warn "Сервис снова запущен (код ${code}). Разберите причину и повторите ./update.sh"
+    else
+      warn "Сервис не запустился! journalctl -u atlanta-crm -n 50"
+    fi
+  fi
+  return "$code"
+}
+trap restore_service_on_failure EXIT
+
 echo ""
 echo -e "${CYAN}╔══════════════════════════════════════════╗${NC}"
 echo -e "${CYAN}║    CRM «Атланта» — Обновление           ║${NC}"
@@ -81,9 +102,54 @@ if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   [ "$DIRTY" != "0" ] && warn "Незакоммиченных изменений: ${DIRTY} — git reset --hard их сотрёт (update.sh — нет)"
 fi
 
+# 0.1 База отвечает? Проверяем ДО остановки сервиса.
+# «the database system is in recovery mode» — Postgres поднимается после
+# перезагрузки или падения. Пока он не готов, миграции запускать нельзя,
+# а гасить работающую CRM из-за этого бессмысленно: сайт и сотрудники
+# останутся ни с чем.
+echo -e "${CYAN}━━━ 0.1 • Проверка базы ━━━${NC}"
+# psql принимает строку подключения целиком, вместе с паролем и host.
+DB_URL="$(grep -E '^DATABASE_URL=' "$APP_DIR/server/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
+DB_READY=0
+DB_ERROR=""
+if [ -z "$DB_URL" ]; then
+  warn "В server/.env нет DATABASE_URL — проверка базы пропущена"
+elif ! command -v psql >/dev/null 2>&1; then
+  # psql ставится вместе с сервером, но на урезанных образах его может не быть.
+  # Тогда проверяем тем же драйвером, что использует приложение.
+  warn "psql не найден — проверяю подключение через Node.js"
+  if ( cd "$APP_DIR/server" && node -e "require('dotenv').config();const{Client}=require('pg');const c=new Client({connectionString:process.env.DATABASE_URL});c.connect().then(()=>c.query('SELECT 1')).then(()=>{c.end();process.exit(0)}).catch(e=>{console.error(e.message);process.exit(1)})" ); then
+    DB_READY=1
+  else
+    DB_ERROR="подключение через pg не удалось"
+  fi
+else
+  for _ in $(seq 1 20); do
+    DB_ERROR="$(psql "$DB_URL" -tAc 'SELECT 1' 2>&1)" && { DB_READY=1; break; }
+    sleep 2
+  done
+fi
+
+if [ "$DB_READY" != "1" ]; then
+  warn "База не принимает запросы — обновление остановлено, CRM не тронута"
+  if echo "$DB_ERROR" | grep -qi 'recovery'; then
+    warn "Причина: Postgres восстанавливается после перезагрузки или падения."
+    warn "  Подождите 1-2 минуты и повторите ./update.sh — выключать CRM не нужно."
+  elif [ -z "$DB_URL" ]; then
+    warn "В server/.env нет DATABASE_URL"
+  else
+    warn "  Ответ базы: $(echo "$DB_ERROR" | head -1)"
+  fi
+  warn "  systemctl status postgresql --no-pager"
+  warn "  sudo tail -50 /var/log/postgresql/postgresql-*-main.log"
+  exit 1
+fi
+log "База отвечает"
+
 # 1. Остановить сервис
 echo -e "${CYAN}━━━ 1/6 • Остановка сервиса ━━━${NC}"
 systemctl stop atlanta-crm 2>/dev/null || warn "Сервис не был запущен"
+SERVICE_STOPPED=1
 log "Сервис остановлен"
 
 # 2. Установить зависимости (нужны для раннера миграций)
@@ -149,6 +215,7 @@ fi
 # 4. Запустить сервис
 echo -e "${CYAN}━━━ 4/6 • Запуск сервиса ━━━${NC}"
 systemctl start atlanta-crm
+SERVICE_STARTED=1
 sleep 2
 
 if systemctl is-active --quiet atlanta-crm; then

@@ -93,3 +93,31 @@ test('update.sh: отличает правку каталога от прочи�
   // переписывает сам update.sh
   assert.match(script, /catalog\.json изменён выгрузкой фото/, 'нет пояснения про «грязный» каталог');
 });
+
+test('update.sh: при сбое после остановки CRM поднимает сервис обратно', () => {
+  // Скрипт гасит CRM в шаге 1 и запускает в шаге 4. Ошибка миграции
+  // («database system is in recovery mode») оставляла сервис выключенным:
+  // сайт работал, а CRM отдавала 502.
+  const script = fs.readFileSync(updateScript, 'utf8');
+
+  assert.match(script, /trap restore_service_on_failure EXIT/, 'нет подъёма сервиса при сбое');
+  assert.match(script, /SERVICE_STOPPED=1[\s\S]*SERVICE_STARTED=1/, 'нет отметок остановки и запуска');
+
+  // trap должен срабатывать только если сервис остановили и не запустили
+  assert.match(script, /SERVICE_STOPPED" = "1"[\s\S]*SERVICE_STARTED" != "1"/,
+    'trap поднимает сервис и в успешном прогоне');
+});
+
+test('update.sh: проверяет базу ДО остановки сервиса', () => {
+  // Пока Postgres в recovery, гасить работающую CRM бессмысленно.
+  const script = fs.readFileSync(updateScript, 'utf8');
+
+  const check = script.indexOf('Проверка базы');
+  const stop = script.indexOf('Остановка сервиса');
+  assert.ok(check > 0, 'нет шага проверки базы');
+  assert.ok(stop > check, 'проверка базы должна идти до остановки сервиса');
+
+  assert.match(script, /SELECT 1/, 'нет реального запроса к базе');
+  assert.match(script, /recovery/, 'не распознаётся сообщение о восстановлении');
+  assert.match(script, /CRM не тронута/, 'не сказано, что сервис не тронут');
+});
