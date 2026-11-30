@@ -228,7 +228,11 @@ const OrdersPage = {
     return window.copyButton(text, label);
   },
 
-  async viewOrder(id) {
+  /** Карточка заказа. Открывается и из раздела «Заказы», и из карточки
+   *  клиента — вид один, иначе в двух местах живут разные карточки.
+   *  options.fromClient — пришли из карточки клиента: там нужна ссылка
+   *  «Перейти к заказам», а не «Редактировать». */
+  async viewOrder(id, options = {}) {
     try {
       const order = await API.get(`/orders/${id}`);
       const canEdit = API.can('orders', 'edit');
@@ -270,7 +274,7 @@ const OrdersPage = {
       //     Телефон и почта клиента уже приходят в заказе — на телефоне это
       //     первое, что нужно, чтобы позвонить, не уходя в карточку клиента.
       const clientLine = [
-        order.client_phone ? `<a href="tel:${esc(String(order.client_phone).replace(/[^\d+]/g, ''))}" class="order-view__contact">📞 ${esc(order.client_phone)}</a>` : '',
+        phoneLinks(order.client_phone),
         order.client_email ? `<a href="mailto:${esc(order.client_email)}" class="order-view__contact">✉️ ${esc(order.client_email)}</a>` : '',
       ].filter(Boolean).join('');
       const peopleHtml = `
@@ -386,7 +390,9 @@ const OrdersPage = {
         body: `${headHtml}${peopleHtml}${totalsHtml}${docsHtml}${commentHtml}${itemsHtml}${drawingsHtml}`,
         footer: `
           <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
-          ${canEdit ? `<button class="btn btn-primary" onclick="Modal.close();OrdersPage.openEditModal(${order.id})">✏️ Редактировать</button>` : ''}
+          ${options.fromClient && API.can('orders', 'view')
+            ? `<button class="btn btn-primary" onclick="Modal.close();App.navigateTo('orders')">📋 Перейти к заказам</button>`
+            : (canEdit ? `<button class="btn btn-primary" onclick="Modal.close();OrdersPage.openEditModal(${order.id})">✏️ Редактировать</button>` : '')}
         `,
       });
 

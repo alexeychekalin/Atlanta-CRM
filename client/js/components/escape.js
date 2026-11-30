@@ -44,7 +44,21 @@
       `aria-label="${esc(title)} ${esc(value)}">${COPY_ICON}</button>`;
   }
 
+  /** Телефоны клиента одной string: «+7 (985) 964-11-23, +7 (919) 201-47-97».
+   *  Ссылка tel: должна быть на каждый номер отдельно — иначе получается
+   *  один склеенный номер, по которому не дозвониться. */
+  function phoneLinks(raw, className = 'order-view__contact') {
+    const text = String(raw || '').trim();
+    if (!text) return '';
+    return text.split(/[,;\/]+/).map(part => part.trim()).filter(Boolean).map(part => {
+      const digits = part.replace(/[^\d+]/g, '');
+      if (digits.replace(/\D/g, '').length < 5) return '';
+      return `<a href="tel:${esc(digits)}" class="${className}">📞 ${esc(part)}</a>`;
+    }).filter(Boolean).join('');
+  }
+
   window.esc = esc;
+  window.phoneLinks = phoneLinks;
   window.safeUrl = safeUrl;
   window.COPY_ICON = COPY_ICON;
   window.copyButton = copyButton;

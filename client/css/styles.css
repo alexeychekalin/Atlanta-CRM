@@ -2085,6 +2085,15 @@ textarea.form-control {
   word-break: break-word;
 }
 
+/* пояснение под названием позиции (в КП — описание изделия) */
+.order-item__desc {
+  margin-top: 2px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
 .order-item__calc {
   display: flex;
   align-items: center;

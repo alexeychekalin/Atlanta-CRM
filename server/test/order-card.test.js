@@ -43,6 +43,7 @@ function loadOrdersPage(overrides = {}) {
   sandbox.safeUrl = sandbox.window.safeUrl;
   sandbox.COPY_ICON = sandbox.window.COPY_ICON;
   sandbox.copyButton = sandbox.window.copyButton;
+  sandbox.phoneLinks = sandbox.window.phoneLinks;
   vm.runInContext(
     fs.readFileSync(path.join(clientDir, 'pages/orders.js'), 'utf8')
       + '\n;globalThis.OrdersPage = OrdersPage;',
@@ -266,4 +267,215 @@ test('карточка заказа: переключение блока мен�
   assert.ok(!page.isGroupOpen('order-docs'), 'блок снова свёрнут');
   assert.equal(body.hidden, true);
   assert.equal(attrs['aria-expanded'], 'false');
+});
+
+test('карточка клиента: заказ открывается той же карточкой, а не своей копией', async () => {
+  // Раньше в client-profile.js жила отдельная модалка со своей таблицей:
+  // один и тот же заказ выглядел по-разному в зависимости от того,
+  // откуда его открыли. Теперь вид один.
+  const profile = fs.readFileSync(path.join(clientDir, 'pages/client-profile.js'), 'utf8');
+
+  assert.ok(!/<table class="data-table">[\s\S]{0,400}Позиции заказа/.test(profile),
+    'в карточке клиента не должно быть своей таблицы позиций');
+  assert.match(profile, /OrdersPage\.viewOrder\(orderId, \{ fromClient: true \}\)/,
+    'карточка клиента делегирует общий просмотр заказа');
+
+  // И это работает: подкладываем обе страницы в одну песочницу, как в браузере
+  const sandbox = {
+    window: {}, console,
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+    Table: {
+      formatMoney: v => `${Number(v).toFixed(2)} ₽`,
+      formatMoneyRaw: v => Number(v).toFixed(2),
+      formatDate: v => String(v || '').slice(0, 10),
+      statusBadge: s => `<span class="badge badge-${s}">${s}</span>`,
+      renderDrawingMetadata: () => '',
+      loading: () => '', emptyState: () => '',
+    },
+    API: {
+      can: () => true, isAdmin: () => true,
+      get: async url => (url.startsWith('/orders/') ? baseOrder : { data: [] }),
+      post: async () => ({}),
+    },
+    Toast: { error: () => {}, success: () => {}, info: () => {} },
+    Modal: { open: () => {}, close: () => {} },
+    ConfirmDialog: { delete: async () => true },
+    App: { navigateTo: () => {} },
+  };
+  vm.createContext(sandbox);
+  for (const helper of ['components/escape.js', 'components/article.js']) {
+    vm.runInContext(fs.readFileSync(path.join(clientDir, helper), 'utf8'), sandbox);
+  }
+  sandbox.esc = sandbox.window.esc;
+  sandbox.safeUrl = sandbox.window.safeUrl;
+  sandbox.COPY_ICON = sandbox.window.COPY_ICON;
+  sandbox.copyButton = sandbox.window.copyButton;
+  sandbox.phoneLinks = sandbox.window.phoneLinks;
+  vm.runInContext(
+    fs.readFileSync(path.join(clientDir, 'pages/orders.js'), 'utf8') + '\n;globalThis.OrdersPage = OrdersPage;',
+    sandbox
+  );
+  vm.runInContext(
+    fs.readFileSync(path.join(clientDir, 'pages/client-profile.js'), 'utf8') + '\n;globalThis.ClientProfilePage = ClientProfilePage;',
+    sandbox
+  );
+
+  let modal = null;
+  sandbox.Modal.open = o => { modal = o; };
+  await sandbox.ClientProfilePage.viewOrder(42);
+
+  assert.ok(modal, 'карточка открылась');
+  assert.equal(modal.title, 'З-2026-0042', 'тот же заголовок, что в разделе «Заказы»');
+  assert.equal(modal.className, 'modal-comp', 'та же плотная модалка');
+  assert.match(modal.body, /order-items__list/, 'позиции карточками');
+  assert.ok(!/<table/.test(modal.body), 'таблицы позиций нет');
+  // из карточки клиента логичнее уйти к списку заказов, чем в редактирование
+  assert.match(modal.footer, /Перейти к заказам/);
+});
+
+/* ---------- Карточка КП: тот же каркас, что у заказа ---------- */
+
+function loadProposalsPage(overrides = {}) {
+  const sandbox = {
+    window: {}, console,
+    document: { getElementById: () => null, querySelectorAll: () => [] },
+    Table: {
+      formatMoney: v => `${Number(v).toFixed(2)} ₽`,
+      formatMoneyRaw: v => Number(v).toFixed(2),
+      formatDate: v => String(v || '').slice(0, 10),
+      statusBadge: s => `<span class="badge badge-${s}">${s}</span>`,
+      renderDrawingMetadata: () => '',
+      loading: () => '', emptyState: () => '',
+    },
+    API: { can: () => true, isAdmin: () => true, get: async () => ({}), post: async () => ({}), ...overrides.api },
+    Toast: { error: () => {}, success: () => {}, info: () => {} },
+    Modal: { open: () => {}, close: () => {} },
+    ConfirmDialog: { delete: async () => true },
+    App: { navigateTo: () => {} },
+    ...overrides.globals,
+  };
+  vm.createContext(sandbox);
+  for (const helper of ['components/escape.js', 'components/article.js']) {
+    vm.runInContext(fs.readFileSync(path.join(clientDir, helper), 'utf8'), sandbox);
+  }
+  for (const key of ['esc', 'safeUrl', 'COPY_ICON', 'copyButton', 'phoneLinks']) {
+    sandbox[key] = sandbox.window[key];
+  }
+  vm.runInContext(
+    fs.readFileSync(path.join(clientDir, 'pages/proposals.js'), 'utf8') + '\n;globalThis.ProposalsPage = ProposalsPage;',
+    sandbox
+  );
+  return sandbox.ProposalsPage;
+}
+
+const baseProposal = {
+  id: 4,
+  proposal_number: 'КП-0004',
+  client_id: 19,
+  client_name: 'ООО «СИС Плюс»',
+  client_full_name: 'Общество с ограниченной ответственностью «СТРОЙИНВЕСТСЕРВИС ПЛЮС»',
+  client_phone: '+7 (953) 818-60-61, +7 (919) 201-47-97',
+  client_email: 'semenov-orel2010@yandex.ru',
+  client_inn: '5752200319',
+  client_kpp: '575101001',
+  client_legal_address: '302006, Орловская область, г. Орёл, ул. Московская, д. 155',
+  client_bank_account: '40702810247000004419',
+  client_bank_name: 'Орловское отделение №8595 ПАО Сбербанк',
+  client_bik: '045402601',
+  client_corr_account: '30101810300000000601',
+  principal_name: '«АвтоЭлектроника Плюс»',
+  agent_commission_pct: '8.00',
+  status: 'sent',
+  valid_until: '2026-12-31T00:00:00.000Z',
+  created_at: '2026-11-30T00:00:00.000Z',
+  subtotal: '16800.00',
+  vat_rate: '22.00',
+  vat_amount: '3696.00',
+  total: 16800,
+  comment: 'Срок поставки 2 недели',
+  order_id: null,
+  items: [
+    { article: 'А.3731.010-01', product_name: 'Фонарь габаритный передний левый', unit_price: '1200.00', quantity: 5, line_total: '6000.00' },
+    { article: 'А.3731.010-02', product_name: 'Фонарь габаритный передний правый', unit_price: '1000.00', quantity: 4, line_total: '4000.00', no_level_markup: true },
+  ],
+};
+
+test('карточка КП: позиции карточками, шапка с номером и итогом', async () => {
+  let modal = null;
+  const page = loadProposalsPage({
+    api: { get: async () => baseProposal },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewProposal(4);
+
+  assert.equal(modal.className, 'modal-comp', 'та же плотная модалка, что у заказа');
+  assert.equal(modal.autoFocus, false);
+  assert.equal(modal.title, 'КП-0004');
+  assert.ok(!/<table/.test(modal.body), 'позиции не таблицей — на телефоне она уезжает за экран');
+  assert.equal((modal.body.match(/class="order-item"/g) || []).length, 2);
+  assert.match(modal.body, /order-items__list/);
+  assert.match(modal.body, /Отправлено/, 'статус человеческим словом');
+  assert.match(modal.body, /действ\. до 2026-12-31/);
+  assert.match(modal.body, /без наценки/);
+});
+
+test('карточка КП: телефон двумя номерами — две отдельные tel-ссылки', async () => {
+  // В базе телефон часто записан строкой «+7 (953) ..., +7 (919) ...».
+  // Склеенный tel: не дозвонится никуда, поэтому номеров должно быть два.
+  let modal = null;
+  const page = loadProposalsPage({
+    api: { get: async () => baseProposal },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewProposal(4);
+
+  const tels = [...modal.body.matchAll(/href="tel:([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(tels, ['+79538186061', '+79192014797']);
+  assert.match(modal.body, /mailto:semenov-orel2010@yandex\.ru/);
+});
+
+test('карточка КП: короткое имя клиента, реквизиты свёрнуты', async () => {
+  let modal = null;
+  const page = loadProposalsPage({
+    api: { get: async () => baseProposal },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewProposal(4);
+
+  assert.match(modal.body, /ООО «СИС Плюс»/);
+  assert.ok(!/Общество с ограниченной ответственностью/.test(modal.body),
+    'полное юрлицо занимает пол-экрана телефона — оно не нужно в шапке');
+  assert.match(modal.body, /id="proposal-requisites" hidden/, 'реквизиты свёрнуты');
+  assert.match(modal.body, /ИНН \/ КПП/);
+});
+
+test('карточка КП: деньги и статус перехода в заказ', async () => {
+  let modal = null;
+  const page = loadProposalsPage({
+    api: { get: async () => baseProposal },
+    globals: { Modal: { open: o => { modal = o; }, close: () => {} } },
+  });
+
+  await page.viewProposal(4);
+
+  assert.match(modal.body, /Сумма позиций/);
+  assert.match(modal.body, /НДС 22%/, 'ставка НДС с базы — числом');
+  assert.match(modal.body, /3696\.00 ₽/);
+  assert.match(modal.body, /комиссия 8%/, 'ставка принципала — числом');
+  assert.match(modal.footer, /В заказ/, 'КП ещё не в заказе — предлагаем перевести');
+
+  // КП уже переведено — предлагаем перейти к заказу, а не переводить снова
+  let converted = null;
+  const page2 = loadProposalsPage({
+    api: { get: async () => ({ ...baseProposal, order_id: 77, status: 'converted' }) },
+    globals: { Modal: { open: o => { converted = o; }, close: () => {} } },
+  });
+  await page2.viewProposal(4);
+  assert.match(converted.footer, /Перейти к заказу/);
+  assert.ok(!/В заказ<|✅ В заказ/.test(converted.footer), 'повторно переводить не предлагаем');
+  assert.match(converted.body, /переведено в заказ/);
 });

@@ -143,59 +143,178 @@ const ProposalsPage = {
   },
 
   // === ПРОСМОТР КП ===
+  /** Карточка КП — тот же каркас, что у заказа: главное в шапке,
+   *  позиции карточками (на телефоне таблица уезжала за экран),
+   *  реквизиты и состав чертежей — свёрнутыми блоками. */
   async viewProposal(id) {
     try {
       const p = await API.get(`/proposals/${id}`);
-      const statusMap = { draft: 'Черновик', sent: 'Отправлено', accepted: 'Принято', rejected: 'Отклонено', converted: 'В заказе' };
+      const canEdit = API.can('proposals', 'edit');
+      const items = p.items || [];
+      const money = v => Table.formatMoney(v);
+
+      const statusMap = {
+        draft: 'Черновик', sent: 'Отправлено', accepted: 'Принято',
+        rejected: 'Отклонено', converted: 'В заказе',
+      };
+
+      // Повторное открытие не должно схлопывать раскрытые блоки
+      const overlay = document.getElementById('modal-overlay');
+      const cardOpen = Boolean(overlay && overlay.style.display === 'flex');
+      const same = cardOpen && String(this._viewProposalId) === String(id);
+      if (!same || !this._openGroups) this._openGroups = new Set();
+
+      const chevron = `<svg class="order-view__chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+      // --- Шапка: номер, статус, срок действия, итог
+      const validUntil = p.valid_until ? Table.formatDate(p.valid_until) : '';
+      const headHtml = `
+        <div class="order-view__head">
+          <div class="order-view__head-main">
+            <div class="order-view__number">${esc(p.proposal_number)}${copyButton(p.proposal_number, 'Номер КП')}</div>
+            <div class="order-view__badges">
+              <span class="badge badge-${p.status === 'draft' ? 'new' : p.status === 'accepted' || p.status === 'converted' ? 'completed' : p.status === 'rejected' ? 'cancelled' : 'in_progress'}">${statusMap[p.status] || p.status}</span>
+              <span class="order-view__date">${Table.formatDate(p.created_at)}</span>
+              ${validUntil ? `<span class="order-view__date">действ. до ${validUntil}</span>` : ''}
+              ${p.order_id ? `<span class="order-view__paid">✓ переведено в заказ</span>` : ''}
+            </div>
+          </div>
+          <div class="order-view__total">
+            <span class="order-view__total-label">Итого</span>
+            ${money(p.total)}
+          </div>
+        </div>
+      `;
+
+      // --- Клиент и принципал: телефон и почта сразу, без перехода в карточку.
+      //     Название — короткое (ООО «СИС Плюс»): полное юрлицо на телефоне
+      //     занимает три строки и вытесняет контакты.
+      const clientName = p.client_name || p.client_full_name;
+      const contactLine = [
+        phoneLinks(p.client_phone),
+        p.client_email ? `<a href="mailto:${esc(p.client_email)}" class="order-view__contact">✉️ ${esc(p.client_email)}</a>` : '',
+      ].filter(Boolean).join('');
+      const commissionPct = Number(p.agent_commission_pct) || 0;
+      const peopleHtml = `
+        <div class="order-view__people">
+          <div class="order-view__person">
+            <span class="order-view__person-label">Клиент</span>
+            <a href="#" class="client-link order-view__person-name" onclick="event.preventDefault();Modal.close();App.navigateTo('client-profile',${p.client_id})">${esc(clientName) || '—'}</a>
+            ${contactLine ? `<div class="order-view__contacts">${contactLine}</div>` : ''}
+          </div>
+          <div class="order-view__person">
+            <span class="order-view__person-label">Принципал</span>
+            <div class="order-view__person-name">${esc(p.principal_name) || '—'}</div>
+            ${commissionPct ? `<div class="order-view__note">комиссия ${commissionPct}%</div>` : ''}
+          </div>
+        </div>
+      `;
+
+      // --- Деньги: те же строки, что в заказе
+      const vatRate = Number(p.vat_rate) || 0;
+      const totalsHtml = `
+        <div class="order-view__money">
+          <div class="order-view__money-row"><span>Сумма позиций</span><span>${money(p.subtotal)}</span></div>
+          ${vatRate ? `<div class="order-view__money-row"><span>в т.ч. НДС ${vatRate}%</span><span>${money(p.vat_amount)}</span></div>` : ''}
+          <div class="order-view__money-row order-view__money-row--sum"><span>Итого</span><span>${money(p.total)}</span></div>
+        </div>
+      `;
+
+      // --- Реквизиты: свёрнуты, на телефоне занимают пол-экрана
+      const hasRequisites = p.client_inn || p.client_kpp || p.client_legal_address
+        || p.client_bank_account || p.client_bank_name || p.client_bik || p.client_corr_account;
+      const reqOpen = this.isGroupOpen('proposal-requisites');
+      const reqHtml = hasRequisites ? `
+        <div class="order-view__group">
+          <button type="button" class="order-view__disclosure" aria-expanded="${reqOpen ? 'true' : 'false'}" onclick="ProposalsPage.toggleGroup(this, 'proposal-requisites')">
+            <span>Реквизиты клиента</span>${chevron}
+          </button>
+          <div class="order-view__group-body" id="proposal-requisites"${reqOpen ? '' : ' hidden'}>
+            <div class="order-view__field-grid">
+              ${p.client_inn ? `<div class="order-view__field"><span class="order-view__field-label">ИНН${p.client_kpp ? ' / КПП' : ''}</span><span class="order-view__field-value font-mono">${esc(p.client_inn)}${p.client_kpp ? ` / ${esc(p.client_kpp)}` : ''}</span></div>` : ''}
+              ${p.client_legal_address ? `<div class="order-view__field"><span class="order-view__field-label">Юр. адрес</span><span class="order-view__field-value">${esc(p.client_legal_address)}</span></div>` : ''}
+              ${p.client_bank_account ? `<div class="order-view__field"><span class="order-view__field-label">Р/с</span><span class="order-view__field-value font-mono">${esc(p.client_bank_account)}</span></div>` : ''}
+              ${p.client_bank_name ? `<div class="order-view__field"><span class="order-view__field-label">Банк</span><span class="order-view__field-value">${esc(p.client_bank_name)}</span></div>` : ''}
+              ${p.client_bik ? `<div class="order-view__field"><span class="order-view__field-label">БИК</span><span class="order-view__field-value font-mono">${esc(p.client_bik)}</span></div>` : ''}
+              ${p.client_corr_account ? `<div class="order-view__field"><span class="order-view__field-label">К/с</span><span class="order-view__field-value font-mono">${esc(p.client_corr_account)}</span></div>` : ''}
+            </div>
+          </div>
+        </div>` : '';
+
+      const commentHtml = p.comment ? `<div class="order-view__comment">${esc(p.comment)}</div>` : '';
+
+      // --- Позиции карточками: на телефоне таблица уезжала за экран.
+      const itemsHtml = `
+        <section class="order-items">
+          <div class="order-items__title">Позиции <span class="order-items__count">${items.length}</span></div>
+          <div class="order-items__list">
+            ${items.map(item => {
+              const qty = Number(item.quantity) || 0;
+              const unit = Number(item.unit_price) || 0;
+              return `
+                <div class="order-item">
+                  <div class="order-item__top">
+                    <span class="order-item__article font-mono">${esc(item.article) || '—'}</span>
+                    <span class="order-item__sum">${money(item.line_total)}</span>
+                  </div>
+                  <div class="order-item__name">${esc(item.product_name)}${item.is_drawing ? ' 📐' : ''}</div>
+                  ${item.description ? `<div class="order-item__desc">${esc(item.description)}</div>` : ''}
+                  <div class="order-item__calc">
+                    <span>${money(unit)}</span>
+                    <span class="order-item__times">×</span>
+                    <span>${qty}</span>
+                    ${item.no_level_markup ? '<span class="order-item__tag">без наценки</span>' : ''}
+                  </div>
+                </div>`;
+            }).join('')}
+          </div>
+        </section>
+      `;
+
+      // --- Состав чертежей: свёрнутый блок
+      const drawingMeta = Table.renderDrawingMetadata(items);
+      const drawOpen = this.isGroupOpen('proposal-drawings');
+      const drawingsHtml = drawingMeta ? `
+        <div class="order-view__group">
+          <button type="button" class="order-view__disclosure" aria-expanded="${drawOpen ? 'true' : 'false'}" onclick="ProposalsPage.toggleGroup(this, 'proposal-drawings')">
+            <span>Состав чертежей</span>${chevron}
+          </button>
+          <div class="order-view__group-body" id="proposal-drawings"${drawOpen ? '' : ' hidden'}>${drawingMeta}</div>
+        </div>` : '';
 
       Modal.open({
-        title: `КП ${p.proposal_number}`,
+        title: p.proposal_number,
+        titleAction: copyButton(p.proposal_number, 'Номер КП'),
         wide: true,
-        body: `
-          <div class="grid-2 mb-2">
-            <div><strong>Клиент:</strong> ${esc(p.client_full_name || p.client_name) || '—'}</div>
-            <div><strong>Принципал:</strong> ${esc(p.principal_name) || '—'}</div>
-            <div><strong>Дата:</strong> ${Table.formatDate(p.created_at)}</div>
-            <div><strong>Статус:</strong> ${statusMap[p.status] || p.status}</div>
-            ${p.valid_until ? `<div><strong>Действ. до:</strong> ${Table.formatDate(p.valid_until)}</div>` : ''}
-            ${p.order_id ? `<div><strong>Заказ:</strong> <a href="#" onclick="Modal.close();App.navigateTo('orders')" style="color:var(--accent-teal)">Перейти к заказу</a></div>` : ''}
-          </div>
-          ${(p.client_inn || p.client_bank_account) ? `<div class="mb-2" style="padding:10px;background:var(--bg-main);border-radius:8px;border:1px solid var(--border);font-size:0.85rem">
-            <strong>Реквизиты:</strong>${p.client_inn ? ` ИНН ${esc(p.client_inn)}${p.client_kpp ? ' / КПП ' + esc(p.client_kpp) : ''}` : ''}
-            ${p.client_legal_address ? '<br>' + esc(p.client_legal_address) : ''}
-            ${p.client_bank_account ? `<br>Р/С ${esc(p.client_bank_account)}${p.client_bank_name ? `, ${esc(p.client_bank_name)}` : ''}${p.client_corr_account ? `, К/С ${esc(p.client_corr_account)}` : ''}${p.client_bik ? `, БИК ${esc(p.client_bik)}` : ''}` : ''}
-          </div>` : ''}
-          ${p.comment ? `<div class="mb-2"><strong>Комментарий:</strong> ${esc(p.comment)}</div>` : ''}
-          <h4 class="mb-1" style="color:var(--text-secondary)">Позиции</h4>
-          <div class="table-wrapper">
-            <table class="data-table">
-              <thead><tr><th style="width:30px">#</th><th>Артикул</th><th>Название</th>${(p.items || []).some(i => i.image_path) ? '<th style="width:60px">Фото</th>' : ''}<th class="text-right">Цена</th><th class="text-right">Кол-во</th><th class="text-right">Сумма</th></tr></thead>
-              <tbody>
-                ${(p.items || []).map((item, i) => `
-                  <tr>
-                    <td style="color:var(--text-muted)">${i + 1}</td>
-                    <td><span class="font-mono" style="color:var(--accent-teal);font-size:0.82rem">${esc(item.article) || '—'}</span></td>
-                    <td title="${esc(item.product_name)}" style="font-weight:500"><span style="display:inline-block;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle">${esc(item.product_name)}${item.description ? '<br><span style="font-size:0.8rem;color:var(--text-muted)">' + esc(item.description) + '</span>' : ''} ${item.is_drawing ? '📐' : ''}</span></td>
-                    ${(p.items || []).some(i => i.image_path) ? `<td>${item.image_path ? `<img src="${esc(item.image_path)}" style="width:48px;height:48px;object-fit:cover;border-radius:6px">` : ''}</td>` : ''}
-                    <td class="text-right">${Table.formatMoney(item.unit_price)}${item.no_level_markup ? '<div style="font-size:0.68rem;color:var(--text-muted)">без наценки</div>' : ''}</td>
-                    <td class="text-right">${item.quantity}</td>
-                    <td class="text-right" style="font-weight:600">${Table.formatMoney(item.line_total)}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-          <div class="mt-2" style="text-align:right">
-            <div style="font-size:1.15rem">Итого: <strong style="color:var(--accent-teal)">${Table.formatMoney(p.total)}</strong></div>
-          </div>
-        `,
+        className: 'modal-comp',
+        autoFocus: false,
+        body: `${headHtml}${peopleHtml}${totalsHtml}${reqHtml}${commentHtml}${itemsHtml}${drawingsHtml}`,
         footer: `
           <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
-          <button class="btn btn-secondary" onclick="ProposalsPage.downloadPDF(${p.id})">📄 Скачать PDF</button>
-          ${!p.order_id && API.can('proposals', 'edit') ? `<button class="btn btn-primary" onclick="Modal.close();ProposalsPage.convertToOrder(${p.id})">✅ Перевести в заказ</button>` : ''}
+          <button class="btn btn-secondary" onclick="ProposalsPage.downloadPDF(${p.id})">📄 PDF</button>
+          ${p.order_id
+            ? `<button class="btn btn-primary" onclick="Modal.close();App.navigateTo('orders')">📋 Перейти к заказу</button>`
+            : (canEdit ? `<button class="btn btn-primary" onclick="Modal.close();ProposalsPage.convertToOrder(${p.id})">✅ В заказ</button>` : '')}
         `,
       });
+
+      this._viewProposalId = id;
     } catch (err) { Toast.error(err.message); }
+  },
+
+  /** Раскрытие/сворачивание блоков карточки КП. */
+  isGroupOpen(name) {
+    return Boolean(this._openGroups && this._openGroups.has(name));
+  },
+
+  toggleGroup(button, name) {
+    if (!this._openGroups) this._openGroups = new Set();
+    const body = document.getElementById(name);
+    const open = !this.isGroupOpen(name);
+    if (open) this._openGroups.add(name);
+    else this._openGroups.delete(name);
+    if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (body) body.hidden = !open;
   },
 
   // === СОЗДАНИЕ / РЕДАКТИРОВАНИЕ ===
