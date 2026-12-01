@@ -415,8 +415,12 @@ const OrdersPage = {
     return toggleCardGroup(this, button, name);
   },
 
-  openCreateModal(prefillItems) {
-    this._openOrderModal(null, prefillItems);
+  /**
+   * Новый заказ. options.clientId — предзаполнить клиента (из карточки клиента),
+   * options.items — готовые позиции (например, из чертежа).
+   */
+  openCreateModal(prefillItems, options = {}) {
+    this._openOrderModal(null, prefillItems, options);
   },
 
   async openEditModal(id) {
@@ -428,9 +432,39 @@ const OrdersPage = {
     }
   },
 
+  /**
+   * Заказ, созданный из карточки клиента: справочники на странице заказов
+   * к этому моменту не загружены (пользователь туда не заходил), поэтому
+   * тянем клиентов и принципалов здесь. Ошибку показываем — молча открыть
+   * пустую форму хуже, чем честное сообщение.
+   */
+  async openCreateForClient(clientId) {
+    try {
+      const [clientsRes, principalsRes, componentsRes] = await Promise.all([
+        this.clients.length ? Promise.resolve({ data: this.clients }) : API.get('/clients?limit=1000'),
+        this.principals.length ? Promise.resolve({ data: this.principals }) : API.get('/principals'),
+        API.get('/components?active=true'),
+      ]);
+      this.clients = clientsRes.data;
+      this.principals = principalsRes.data;
+      this.components = componentsRes.data;
+      this.openCreateModal([], { clientId });
+    } catch (err) {
+      Toast.error(err.message);
+    }
+  },
+
+  /** Принципал по умолчанию — ИП Чекалин А.Э.; если его нет, первый в списке. */
+  _defaultPrincipalId() {
+    const want = 'чекалин';
+    const found = this.principals.find(p =>
+      String(p.name || '').toLowerCase().includes(want));
+    return found ? found.id : (this.principals[0]?.id ?? '');
+  },
+
   _clientDrawings: [],
 
-  _openOrderModal(order, prefillItems) {
+  _openOrderModal(order, prefillItems, options = {}) {
     const isEdit = !!order;
     const title = isEdit ? `Редактировать ${order.order_number}` : 'Новый заказ';
     const items = isEdit && order.items ? order.items : (prefillItems || []);
@@ -440,9 +474,10 @@ const OrdersPage = {
     const pricedItems = items.filter(item => !item.is_drawing);
     const allNoMarkup = pricedItems.length > 0 && pricedItems.every(item => item.no_level_markup === true);
 
-    // Принципал по умолчанию — Атланта (ищем по имени)
-    const defaultPrincipal = this.principals.find(p => p.name.toLowerCase().includes('атланта'));
-    const defaultPrincipalId = isEdit ? order.principal_id : (defaultPrincipal ? defaultPrincipal.id : '');
+    // Принципал по умолчанию — ИП Чекалин А.Э. (основной по договору агента)
+    const defaultPrincipalId = isEdit ? order.principal_id : this._defaultPrincipalId();
+    // Клиент: при редактировании — из заказа, при создании из карточки клиента — из options
+    const defaultClientId = isEdit ? order.client_id : (options.clientId ?? '');
 
     this._clientDrawings = [];
 
@@ -456,7 +491,7 @@ const OrdersPage = {
               <label>Клиент *</label>
               <select class="form-control" id="order-client" required>
                 <option value="">Выберите клиента</option>
-                ${this.clients.map(c => `<option value="${c.id}" data-markup="${c.pricing_markup_pct || 0}" data-level="${esc(c.pricing_level_name)}" ${isEdit && order.client_id == c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                ${this.clients.map(c => `<option value="${c.id}" data-markup="${c.pricing_markup_pct || 0}" data-level="${esc(c.pricing_level_name)}" ${defaultClientId == c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
               </select>
               <div id="order-client-level" style="margin-top:4px;font-size:0.78rem"></div>
               <label class="markup-switch" id="order-markup-switch" title="Снять галочку — все позиции пойдут по базовой цене, без наценки уровня клиента">

@@ -749,6 +749,22 @@ const CalculatorPage = {
   },
 
   // === Рендер спецификации (BOM) ===
+  /**
+   * Поле с шагом −/+ вместо трёх инлайновых копий одного и того же.
+   * Значение берётся из input, а не из разметки: после правки руками
+   * кнопка должна шагать от того, что видно на экране.
+   */
+  _bomStepper(i, field, value, step = 1, suffix = '') {
+    return `
+      <div class="bom-stepper">
+        <button type="button" class="bom-stepper__btn" onclick="CalculatorPage.bomStep(${i},'${field}',-${step})" tabindex="-1" aria-label="Меньше">−</button>
+        <input type="number" class="bom-stepper__input" id="bom-${field}-${i}"
+               value="${value}" step="${step}" inputmode="decimal"
+               onchange="CalculatorPage.updateBomItem(${i},'${field}',this.value)">
+        <button type="button" class="bom-stepper__btn" onclick="CalculatorPage.bomStep(${i},'${field}',${step})" tabindex="-1" aria-label="Больше">+</button>
+      </div>${suffix ? `<span class="bom-suffix">${suffix}</span>` : ''}`;
+  },
+
   renderBom() {
     const container = document.getElementById('calc-bom-list');
     if (!container) return;
@@ -758,61 +774,97 @@ const CalculatorPage = {
     }
 
     container.innerHTML = `
-      <div class="table-wrapper">
-        <table class="data-table">
+      <div class="table-wrapper bom-table-wrap">
+        <table class="data-table bom-table">
           <thead>
             <tr>
-              <th style="width:40px"></th>
+              <th class="bom-col-photo"></th>
               <th>Компонент</th>
-              <th style="width:90px" class="text-center">Кол-во</th>
-              <th style="width:140px" class="text-right">Цена</th>
-              <th style="width:100px" class="text-center">Наценка %</th>
-              <th style="width:120px" class="text-center">Наценка ₽</th>
-              <th style="width:150px" class="text-right">Итого</th>
-              <th style="width:50px" class="text-right"></th>
+              <th class="bom-col-num text-center">Кол-во</th>
+              <th class="bom-col-price text-right">Цена</th>
+              <th class="bom-col-num text-center">Наценка %</th>
+              <th class="bom-col-markup text-center">Наценка ₽</th>
+              <th class="bom-col-total text-right">Итого</th>
+              <th class="bom-col-del"></th>
             </tr>
           </thead>
           <tbody>
-            ${this.bomItems.map((item, i) => {
-              const base = item.price * item.quantity;
-              const mPct = base * (item.item_markup_pct || 0) / 100;
-              const mRub = item.item_markup_rub || 0;
-              const lineTotal = base + mPct + mRub;
-              return `
-                <tr>
-                  <td>${item.image_path ? `<img src="${esc(item.image_path)}" class="calc-comp-thumb" style="width:28px;height:28px;object-fit:cover;border-radius:4px;cursor:zoom-in;transition:transform 0.2s,box-shadow 0.2s" onmouseenter="this.style.transform='scale(3)';this.style.zIndex='100';this.style.position='relative';this.style.boxShadow='0 8px 30px rgba(0,0,0,0.4)'" onmouseleave="this.style.transform='scale(1)';this.style.zIndex='';this.style.position='';this.style.boxShadow=''" onclick="CalculatorPage.zoomImage(this.src)">` : '📦'}</td>
-                  <td>
-                    <div style="font-weight:600;font-size:0.85rem">${esc(item.name)}${item.doc_count > 0 ? ` <a href="/api/components/${item.component_id}/documents/download-all" title="Скачать документы (${item.doc_count})" style="text-decoration:none;cursor:pointer">📎<sup style="font-size:0.65rem;color:var(--accent-teal)">${item.doc_count}</sup></a>` : ''}</div>
-                    <div style="font-size:0.75rem;color:var(--accent-teal)" class="font-mono">${esc(item.article)}</div>
-                    ${item.modification_name ? `<div style="font-size:0.7rem;color:var(--text-muted);margin-top:1px">${esc(item.modification_name)}</div>` : ''}
-                  </td>
-                  <td class="text-center"><div style="display:flex;align-items:stretch;border-radius:6px;border:1px solid var(--border);overflow:hidden;height:30px;margin:0 auto;max-width:100px"><button type="button" onclick="CalculatorPage.updateBomItem(${i},'quantity',Math.max(1,${item.quantity}-1))" style="width:24px;border:none;background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;font-size:0.9rem;font-weight:700;display:flex;align-items:center;justify-content:center;transition:all 0.15s" onmouseenter="this.style.background='var(--accent-teal)';this.style.color='#fff'" onmouseleave="this.style.background='var(--bg-tertiary)';this.style.color='var(--text-secondary)'">−</button><input type="number" value="${item.quantity}" min="1" step="1" style="flex:1;font-size:0.85rem;padding:0;text-align:center;border:none;border-left:1px solid var(--border);border-right:1px solid var(--border);border-radius:0;-moz-appearance:textfield;-webkit-appearance:none;min-width:0;font-weight:700;height:100%;line-height:30px;background:var(--bg-input);color:var(--text-primary);outline:none;box-sizing:border-box" onchange="CalculatorPage.updateBomItem(${i},'quantity',this.value)"><button type="button" onclick="CalculatorPage.updateBomItem(${i},'quantity',${item.quantity}+1)" style="width:24px;border:none;background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;font-size:0.9rem;font-weight:700;display:flex;align-items:center;justify-content:center;transition:all 0.15s" onmouseenter="this.style.background='var(--accent-teal)';this.style.color='#fff'" onmouseleave="this.style.background='var(--bg-tertiary)';this.style.color='var(--text-secondary)'">+</button></div></td>
-                  <td class="text-right" style="font-size:0.85rem">${Table.formatMoney(item.price)}</td>
-                  <td class="text-center"><div style="display:flex;align-items:stretch;border-radius:6px;border:1px solid var(--border);overflow:hidden;height:30px;margin:0 auto;max-width:100px"><button type="button" onclick="CalculatorPage.updateBomItem(${i},'item_markup_pct',${item.item_markup_pct||0}-1)" style="width:24px;border:none;background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;font-size:0.9rem;font-weight:700;display:flex;align-items:center;justify-content:center;transition:all 0.15s" onmouseenter="this.style.background='var(--accent-teal)';this.style.color='#fff'" onmouseleave="this.style.background='var(--bg-tertiary)';this.style.color='var(--text-secondary)'">−</button><input type="number" value="${item.item_markup_pct}" step="0.1" style="flex:1;font-size:0.85rem;padding:0;text-align:center;border:none;border-left:1px solid var(--border);border-right:1px solid var(--border);border-radius:0;-moz-appearance:textfield;-webkit-appearance:none;min-width:0;height:100%;line-height:30px;background:var(--bg-input);color:var(--text-primary);outline:none;box-sizing:border-box" onchange="CalculatorPage.updateBomItem(${i},'item_markup_pct',this.value)"><button type="button" onclick="CalculatorPage.updateBomItem(${i},'item_markup_pct',${item.item_markup_pct||0}+1)" style="width:24px;border:none;background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;font-size:0.9rem;font-weight:700;display:flex;align-items:center;justify-content:center;transition:all 0.15s" onmouseenter="this.style.background='var(--accent-teal)';this.style.color='#fff'" onmouseleave="this.style.background='var(--bg-tertiary)';this.style.color='var(--text-secondary)'">+</button></div></td>
-                  <td class="text-center"><div style="display:flex;align-items:stretch;border-radius:6px;border:1px solid var(--border);overflow:hidden;height:30px;margin:0 auto;max-width:120px"><button type="button" onclick="CalculatorPage.updateBomItem(${i},'item_markup_rub',${item.item_markup_rub||0}-10)" style="width:24px;border:none;background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;font-size:0.9rem;font-weight:700;display:flex;align-items:center;justify-content:center;transition:all 0.15s" onmouseenter="this.style.background='var(--accent-teal)';this.style.color='#fff'" onmouseleave="this.style.background='var(--bg-tertiary)';this.style.color='var(--text-secondary)'">−</button><input type="number" value="${item.item_markup_rub}" step="1" style="flex:1;font-size:0.85rem;padding:0;text-align:center;border:none;border-left:1px solid var(--border);border-right:1px solid var(--border);border-radius:0;-moz-appearance:textfield;-webkit-appearance:none;min-width:0;height:100%;line-height:30px;background:var(--bg-input);color:var(--text-primary);outline:none;box-sizing:border-box" onchange="CalculatorPage.updateBomItem(${i},'item_markup_rub',this.value)"><button type="button" onclick="CalculatorPage.updateBomItem(${i},'item_markup_rub',${item.item_markup_rub||0}+10)" style="width:24px;border:none;background:var(--bg-tertiary);color:var(--text-secondary);cursor:pointer;font-size:0.9rem;font-weight:700;display:flex;align-items:center;justify-content:center;transition:all 0.15s" onmouseenter="this.style.background='var(--accent-teal)';this.style.color='#fff'" onmouseleave="this.style.background='var(--bg-tertiary)';this.style.color='var(--text-secondary)'">+</button></div></td>
-                  <td class="text-right" style="font-weight:600;font-size:0.85rem">${Table.formatMoney(lineTotal)}</td>
-                  <td class="text-right"><button class="btn btn-icon btn-sm btn-danger" onclick="CalculatorPage.removeComponent(${i})">✕</button></td>
-                </tr>`;
-            }).join('')}
+            ${this.bomItems.map((item, i) => this._bomRow(item, i)).join('')}
           </tbody>
         </table>
       </div>
       ${this.bomItems.some(it => it.doc_count > 0) ? `
-        <div style="margin-top:10px;text-align:right">
+        <div class="bom-docs">
           <button class="btn btn-sm btn-secondary" onclick="CalculatorPage.downloadAllDocs()" title="Скачать все сертификаты и документы по компонентам">📦 Скачать все документы</button>
         </div>
       ` : ''}
     `;
   },
 
+  /** Одна позиция BOM. Разметка вынесена из renderBom, чтобы таблицу
+   *  и карточку на телефоне собирал один и тот же код. */
+  _bomRow(item, i) {
+    const base = item.price * item.quantity;
+    const mPct = base * (item.item_markup_pct || 0) / 100;
+    const mRub = item.item_markup_rub || 0;
+    const lineTotal = base + mPct + mRub;
+    const photo = item.image_path
+      ? `<img src="${esc(item.image_path)}" class="calc-comp-thumb" alt="" title="Открыть фото" onclick="CalculatorPage.zoomImage(this.src)">`
+      : '<span class="calc-comp-thumb calc-comp-thumb--empty">📦</span>';
+
+    return `
+      <tr data-bom-row="${i}">
+        <td class="bom-col-photo">${photo}</td>
+        <td class="bom-cell-name">
+          <div class="bom-name" title="${esc(item.name)}">${esc(item.name)}${item.doc_count > 0 ? ` <a href="/api/components/${item.component_id}/documents/download-all" class="bom-docs-link" title="Скачать документы (${item.doc_count})">📎<sup>${item.doc_count}</sup></a>` : ''}</div>
+          <div class="bom-article font-mono">${esc(item.article)}</div>
+          ${item.modification_name ? `<div class="bom-mod" title="${esc(item.modification_name)}">${esc(item.modification_name)}</div>` : ''}
+        </td>
+        <td class="bom-col-num text-center" data-label="Кол-во">${this._bomStepper(i, 'quantity', item.quantity, 1)}</td>
+        <td class="bom-col-price text-right" data-label="Цена">${Table.formatMoney(item.price)}</td>
+        <td class="bom-col-num text-center" data-label="Наценка %">${this._bomStepper(i, 'item_markup_pct', item.item_markup_pct || 0, 1, '%')}</td>
+        <td class="bom-col-markup text-center" data-label="Наценка ₽">${this._bomStepper(i, 'item_markup_rub', item.item_markup_rub || 0, 10, '₽')}</td>
+        <td class="bom-col-total text-right" data-label="Итого"><span data-bom-total="${i}">${Table.formatMoney(lineTotal)}</span></td>
+        <td class="bom-col-del text-right"><button class="btn btn-icon btn-sm btn-danger" onclick="CalculatorPage.removeComponent(${i})" aria-label="Удалить">✕</button></td>
+      </tr>`;
+  },
+
+  /**
+   * Правка значения в строке BOM.
+   *
+   * Раньше здесь вызывался renderBom(): вся таблица собиралась заново на
+   * каждое изменение, фокус терялся, и вводить количество с наценкой
+   * подряд было невозможно — приходилось каждый раз заново попадать
+   * в поле. Теперь обновляем только текст в изменённой строке.
+   */
   updateBomItem(idx, field, value) {
+    if (!this.bomItems[idx]) return;
     if (field === 'quantity') {
-      this.bomItems[idx][field] = parseInt(value) || 1;
+      this.bomItems[idx][field] = Math.max(1, parseInt(value) || 1);
     } else {
       this.bomItems[idx][field] = parseFloat(value) || 0;
     }
-    this.renderBom();
+
+    const item = this.bomItems[idx];
+    const input = document.getElementById(`bom-${field}-${idx}`);
+    if (input) input.value = item[field];
+
+    const base = item.price * item.quantity;
+    const lineTotal = base + base * (item.item_markup_pct || 0) / 100 + (item.item_markup_rub || 0);
+    const totalCell = document.querySelector(`[data-bom-total="${idx}"]`);
+    if (totalCell) totalCell.textContent = Table.formatMoney(lineTotal);
+
     this.recalc();
+  },
+
+  /** Шаг −/+ у поля: читаем то, что введено руками, и прибавляем шаг. */
+  bomStep(idx, field, delta) {
+    const item = this.bomItems[idx];
+    if (!item) return;
+    const input = document.getElementById(`bom-${field}-${idx}`);
+    const current = input ? parseFloat(input.value) : parseFloat(item[field]);
+    const next = (Number.isFinite(current) ? current : 0) + Number(delta);
+    this.updateBomItem(idx, field, next);
   },
 
   // === Переключение режима фиксированной цены ===

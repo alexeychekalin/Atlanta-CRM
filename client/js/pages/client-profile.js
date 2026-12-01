@@ -165,7 +165,14 @@ const ClientProfilePage = {
                     title="Заказы, суммы и выплаты агенту за выбранный месяц">📊 По месяцам</button>
           </div>
         </div>
-        ${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="ClientProfilePage.editClient()">✏️ Редактировать</button>` : ''}
+        <div class="profile-actions">
+          ${API.can('orders', 'edit') ? `
+            <button class="btn btn-primary btn-sm" onclick="OrdersPage.openCreateForClient(${c.id})"
+                    title="Новый заказ с этим клиентом — клиент уже подставлен">
+              + Заказ
+            </button>` : ''}
+          ${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="ClientProfilePage.editClient()">✏️ Редактировать</button>` : ''}
+        </div>
       </div>
 
       <!-- Табы -->

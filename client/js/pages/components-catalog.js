@@ -241,11 +241,10 @@ const ComponentsCatalogPage = {
 
   setViewMode(mode) {
     this.viewMode = mode;
-    // Update buttons
-    document.querySelectorAll('.toolbar .btn-icon').forEach(b => {
-      b.className = b.className.replace(/btn-(primary|secondary)/g, '').trim();
-    });
-    const btns = document.querySelectorAll('.toolbar .btn-icon');
+    // Кнопки вида живут в .comp-viewmode: раньше селектор был `.toolbar`,
+    // и после переделки шапки переключение вида молча перестало работать.
+    const btns = document.querySelectorAll('.comp-viewmode .btn-icon');
+    btns.forEach(b => b.classList.remove('btn-primary', 'btn-secondary'));
     if (btns[0]) btns[0].classList.add(mode === 'grid' ? 'btn-primary' : 'btn-secondary');
     if (btns[1]) btns[1].classList.add(mode === 'table' ? 'btn-primary' : 'btn-secondary');
     this.filterAndRender();
