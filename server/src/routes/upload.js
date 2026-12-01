@@ -84,6 +84,14 @@ const compDrawingFilter = extensionFilter(
   'Недопустимый формат чертежа. Разрешены PDF, изображения, DWG, DXF, документы и архивы'
 );
 
+// УПД: бухгалтерия присылает либо PDF, либо скан/фото в PNG или JPEG.
+// Другие форматы не принимаем — «документ» должен открываться и печататься
+// без Word и без конвертеров на стороне получателя.
+const updFilter = extensionFilter(
+  ['.pdf', '.png', '.jpg', '.jpeg'],
+  'УПД принимается только в PDF, PNG или JPEG'
+);
+
 // Документы в карточку клиента: договоры, счета, письма, презентации и фото.
 // Раздел «Документы» карточки — не только сканы: люди кладут туда Word, Excel,
 // PowerPoint и обычный текст, поэтому формат не сужаем до PDF и картинок.
@@ -113,6 +121,12 @@ const uploadDrawing = multer({
   storage: buildStorage(drawingsDir, 'drw'),
   fileFilter: drawingFilter,
   limits: { fileSize: 50 * 1024 * 1024 },
+});
+
+const uploadUpd = multer({
+  storage: buildStorage(documentsDir, 'upd'),
+  fileFilter: updFilter,
+  limits: { fileSize: 20 * 1024 * 1024 },
 });
 
 const uploadClientDoc = multer({
@@ -270,6 +284,7 @@ async function normalizeUploadedPhoto(req, res, next) {
 const canEditComponents = requireAnyPermission([['components', 'edit']]);
 const canEditClients = requireAnyPermission([['clients', 'edit']]);
 const canEditDocuments = requireAnyPermission([['documents', 'edit']]);
+const canEditOrders = requireAnyPermission([['orders', 'edit']]);
 const canUploadDrawing = requireAnyPermission([
   ['calculator', 'edit'],
   ['clients', 'edit'],
@@ -330,6 +345,12 @@ router.post('/component-doc', auth, canEditComponents, uploadCompDoc.single('fil
 
 // POST /api/upload/component-drawing — чертежи в карточке компонента
 router.post('/component-drawing', auth, canEditComponents, uploadCompDrawing.single('file'), verifyUploadedFile, convertHeicUpload, fixPhotoOrientation, (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
+  return fileResponse(req, res, 'documents', { file_type: uploadedFileType(req) });
+});
+
+// POST /api/upload/order-upd — УПД к заказу (PDF, PNG, JPEG)
+router.post('/order-upd', auth, canEditOrders, uploadUpd.single('file'), verifyUploadedFile, convertHeicUpload, fixPhotoOrientation, (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
   return fileResponse(req, res, 'documents', { file_type: uploadedFileType(req) });
 });

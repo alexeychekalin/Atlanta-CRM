@@ -133,6 +133,11 @@ CREATE TABLE IF NOT EXISTS orders (
   invoice_number VARCHAR(100),
   payment_date DATE,
   tracking_number VARCHAR(255),
+  -- УПД: один финальный файл на заказ. При исправлениях файл заменяется,
+  -- история не нужна — бухгалтерии важен актуальный документ.
+  upd_path VARCHAR(500),
+  upd_number VARCHAR(100),
+  upd_date DATE,
   created_by INT REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMP DEFAULT now(),
   updated_at TIMESTAMP DEFAULT now()

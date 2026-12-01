@@ -305,7 +305,8 @@ const OrdersPage = {
       `;
 
       // --- Блок «Счёт, оплата, доставка»: свёрнут, если пуст.
-      const hasDocs = order.invoice_number || order.invoice_path || order.payment_date || order.tracking_number;
+      const hasDocs = order.invoice_number || order.invoice_path || order.payment_date
+        || order.tracking_number || order.upd_path || order.upd_number;
       const docsOpen = this.isGroupOpen('order-docs');
       const docsHtml = hasDocs ? `
         <div class="order-view__group">
@@ -319,6 +320,14 @@ const OrdersPage = {
                   <span class="order-view__field-label">Счёт</span>
                   <span class="order-view__field-value">${order.invoice_number ? esc(order.invoice_number) : 'файл'}
                     ${order.invoice_path ? `<a href="${safeUrl(order.invoice_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>` : ''}
+                  </span>
+                </div>` : ''}
+              ${order.upd_path || order.upd_number ? `
+                <div class="order-view__field">
+                  <span class="order-view__field-label">УПД</span>
+                  <span class="order-view__field-value">
+                    ${order.upd_number ? esc(order.upd_number) : 'файл'}${order.upd_date ? ` от ${Table.formatDate(order.upd_date)}` : ''}
+                    ${order.upd_path ? `<a href="${safeUrl(order.upd_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>` : ''}
                   </span>
                 </div>` : ''}
               ${order.payment_date ? `
@@ -557,6 +566,33 @@ const OrdersPage = {
                 </div>
               </div>
             </div>
+
+            <!-- УПД: один финальный файл на заказ. Если документ исправят,
+                 старый заменяется новым — истории версий не держим. -->
+            <div class="form-row">
+              <div class="form-group">
+                <label>Номер УПД</label>
+                <input type="text" class="form-control" id="order-upd-number" value="${isEdit ? esc(order.upd_number || '') : ''}" placeholder="УПД-001">
+              </div>
+              <div class="form-group">
+                <label>Дата УПД</label>
+                <input type="date" class="form-control" id="order-upd-date" value="${isEdit && order.upd_date ? order.upd_date.split('T')[0] : ''}">
+              </div>
+            </div>
+            <div class="form-group">
+              <label>Файл УПД <span class="form-hint">PDF, PNG или JPEG</span></label>
+              <div class="upd-file">
+                <input type="hidden" id="order-upd-path" value="${isEdit ? (order.upd_path || '') : ''}">
+                <button type="button" class="btn btn-secondary btn-sm" id="order-upd-upload-btn" onclick="OrdersPage._uploadUpd()">
+                  ${isEdit && order.upd_path ? '✅ Загружен · Заменить' : '📎 Прикрепить УПД'}
+                </button>
+                <a href="${isEdit && order.upd_path ? safeUrl(order.upd_path) : '#'}" target="_blank" rel="noopener"
+                   class="upd-file__link" id="order-upd-open" ${isEdit && order.upd_path ? '' : 'hidden'}>Открыть ↗</a>
+                <button type="button" class="btn btn-icon btn-sm btn-danger" id="order-upd-clear"
+                        onclick="OrdersPage._clearUpd()" title="Отвязать файл"
+                        ${isEdit && order.upd_path ? '' : 'hidden'}>✕</button>
+              </div>
+            </div>
           </div>
 
           <h4 class="mb-1 mt-2" style="color:var(--text-secondary)">Позиции заказа</h4>
@@ -567,7 +603,7 @@ const OrdersPage = {
           <div class="flex gap-1 mt-1" style="flex-wrap:wrap">
             <button type="button" class="btn btn-primary btn-sm" onclick="OrdersPage.openComponentCatalog()">📦 Из каталога</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="OrdersPage.addCustomItem()">✏️ Произвольная позиция</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-drawing" style="display:none" onclick="OrdersPage.openDrawingPicker()">📎 Добавить чертёж</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-add-drawing" onclick="OrdersPage.openDrawingPicker()">📐 Добавить чертёж</button>
           </div>
 
           <div class="mt-2" id="order-totals" style="text-align:right; font-size:0.95rem;"></div>
@@ -594,12 +630,12 @@ const OrdersPage = {
   async _onClientChange() {
     const clientSelect = document.getElementById('order-client');
     const clientId = clientSelect.value;
-    const drawingBtn = document.getElementById('btn-add-drawing');
     const levelEl = document.getElementById('order-client-level');
 
     if (!clientId) {
+      // Чертёж можно выбрать и без клиента — покажем все доступные.
+      // Кнопку не прячем: иначе непонятно, что такая возможность есть.
       this._clientDrawings = [];
-      if (drawingBtn) drawingBtn.style.display = 'none';
       if (levelEl) levelEl.innerHTML = '';
       this.recalcTotals();
       return;
@@ -618,9 +654,6 @@ const OrdersPage = {
       }
     }
 
-    // Показать кнопку добавления чертежа если клиент выбран
-    if (drawingBtn) drawingBtn.style.display = clientId ? '' : 'none';
-
     this._refreshAllPrices();
   },
 
@@ -632,51 +665,94 @@ const OrdersPage = {
       const res = await API.get(url);
       const drawings = res.data || [];
       if (drawings.length === 0) {
-        Toast.info('Нет доступных чертежей' + (clientId ? ' для выбранного клиента' : ''));
+        Toast.info(clientId
+          ? 'У выбранного клиента нет чертежей. Смените клиента или создайте чертёж.'
+          : 'Доступных чертежей нет');
         return;
       }
       this._loadedDrawings = drawings;
 
       const overlay = document.createElement('div');
       overlay.id = 'drawing-picker-overlay';
-      overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;padding:20px;';
+      overlay.className = 'drawing-picker';
       overlay.innerHTML = `
-        <div style="background:var(--bg-card);border-radius:16px;padding:24px;width:500px;max-width:90vw;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.4)">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
-            <h3 style="margin:0;color:var(--text-primary)">Выберите чертёж</h3>
-            <button onclick="document.getElementById('drawing-picker-overlay').remove()" style="background:none;border:none;font-size:1.4rem;cursor:pointer;color:var(--text-muted);padding:4px 8px">✕</button>
+        <div class="drawing-picker__panel" role="dialog" aria-label="Выбор чертежа">
+          <div class="drawing-picker__head">
+            <div>
+              <div class="drawing-picker__title">Выберите чертёж</div>
+              <div class="drawing-picker__sub">${clientId ? 'Чертежи выбранного клиента' : 'Все доступные чертежи'} · ${drawings.length}</div>
+            </div>
+            <button type="button" class="drawing-picker__close" aria-label="Закрыть" onclick="document.getElementById('drawing-picker-overlay').remove()">✕</button>
           </div>
-          <div style="overflow-y:auto;flex:1">
-            ${drawings.map(d => `
-              <div style="display:flex;align-items:center;gap:12px;padding:10px;border-bottom:1px solid var(--border);cursor:pointer;border-radius:8px"
-                   onmouseover="this.style.background='var(--bg-main)'" onmouseout="this.style.background=''"
-                   onclick="OrdersPage.addDrawingItem(${d.id})">
-                <div style="width:48px;height:48px;background:var(--bg-main);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:1.2rem">📎</div>
-                <div style="flex:1;min-width:0">
-                  <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.title || d.name) || 'Чертёж #' + d.id}</div>
-                  <div style="font-size:0.8rem;color:var(--text-muted)">${esc(d.client_name)} · <strong>${Table.formatMoneyRaw(d.total_cost || 0)}</strong></div>
-                </div>
-              </div>
-            `).join('')}
-          </div>
+          ${drawings.length > 6 ? `
+            <div class="drawing-picker__search">
+              <input type="text" class="form-control" id="drawing-picker-search" placeholder="Поиск по названию или клиенту...">
+            </div>` : ''}
+          <div class="drawing-picker__list" id="drawing-picker-list"></div>
         </div>
       `;
-      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
       document.body.appendChild(overlay);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+
+      const renderList = (filter = '') => {
+        const q = filter.trim().toLowerCase();
+        const list = drawings.filter(d => !q
+          || String(d.title || d.name || '').toLowerCase().includes(q)
+          || String(d.client_name || '').toLowerCase().includes(q));
+        const box = document.getElementById('drawing-picker-list');
+        if (!box) return;
+        box.innerHTML = list.length === 0
+          ? '<div class="drawing-picker__empty">Ничего не найдено</div>'
+          : list.map(d => {
+            const name = d.title || d.name || `Чертёж #${d.id}`;
+            // Уже добавленный чертёж не предлагаем второй раз
+            const added = this._drawingAlreadyAdded(d.id);
+            return `
+              <button type="button" class="drawing-picker__item${added ? ' is-added' : ''}"
+                      ${added ? 'disabled' : ''} onclick="OrdersPage.addDrawingItem(${d.id})">
+                <span class="drawing-picker__icon">📐</span>
+                <span class="drawing-picker__body">
+                  <span class="drawing-picker__name">${esc(name)}</span>
+                  <span class="drawing-picker__meta">${esc(d.client_name) || '—'}${d.created_at ? ` · ${Table.formatDate(d.created_at)}` : ''}</span>
+                </span>
+                <span class="drawing-picker__sum">${Table.formatMoneyRaw(d.total_cost || 0)}</span>
+                ${added ? '<span class="drawing-picker__flag">уже в заказе</span>' : ''}
+              </button>`;
+          }).join('');
+      };
+      renderList();
+
+      const search = document.getElementById('drawing-picker-search');
+      if (search) {
+        search.addEventListener('input', (e) => renderList(e.target.value));
+        search.focus();
+      }
     } catch (err) {
       Toast.error(err.message);
     }
   },
 
+  /** Чертёж уже стоит в позициях заказа — второй раз не добавляем. */
+  _drawingAlreadyAdded(drawingId) {
+    return [...document.querySelectorAll('[data-item-row]')].some(row => {
+      const field = row.querySelector('.item-drawing-id');
+      return field && String(field.value) === String(drawingId);
+    });
+  },
+
   addDrawingItem(drawingId) {
-    const drawing = (this._loadedDrawings || []).find(d => d.id === drawingId);
+    const drawing = (this._loadedDrawings || []).find(d => Number(d.id) === Number(drawingId));
     if (!drawing) return;
 
-    const overlay = document.getElementById('drawing-picker-overlay');
-    if (overlay) overlay.remove();
+    if (this._drawingAlreadyAdded(drawingId)) {
+      Toast.info('Этот чертёж уже добавлен в заказ');
+      return;
+    }
 
     const container = document.getElementById('order-items-list');
     if (!container) return;
+    const overlay = document.getElementById('drawing-picker-overlay');
+    if (overlay) overlay.remove();
     const idx = container.querySelectorAll('[data-item-row]').length;
     const drawingName = drawing.title || drawing.name || `Чертёж #${drawingId}`;
     container.insertAdjacentHTML('beforeend', this._renderItemCard({
@@ -1170,6 +1246,11 @@ const OrdersPage = {
     const invoice_path = document.getElementById('order-invoice-path')?.value || null;
     const payment_date = document.getElementById('order-payment-date')?.value || null;
     const tracking_number = document.getElementById('order-tracking-number')?.value.trim() || null;
+    const upd_number = document.getElementById('order-upd-number')?.value.trim() || null;
+    const upd_date = document.getElementById('order-upd-date')?.value || null;
+    // upd_path в форме есть всегда (скрытое поле), поэтому пустая строка —
+    // это осознанное «файла нет», а не «не трогать»
+    const upd_path = document.getElementById('order-upd-path')?.value || '';
 
     if (!client_id || !principal_id) {
       Toast.error('Выберите клиента и принципала');
@@ -1224,7 +1305,8 @@ const OrdersPage = {
 
     try {
       const payload = { client_id, principal_id, order_date, status, comment, items,
-                        invoice_number, invoice_path, payment_date, tracking_number };
+                        invoice_number, invoice_path, payment_date, tracking_number,
+                        upd_number, upd_date, upd_path };
       if (id) {
         await API.put(`/orders/${id}`, payload);
         Toast.success('Заказ обновлён');
@@ -1261,6 +1343,54 @@ const OrdersPage = {
       }
     };
     input.click();
+  },
+
+  // === УПД: один файл на заказ, при исправлении заменяется ===
+  _uploadUpd() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    // ровно те форматы, что принимает сервер: скан или PDF от бухгалтерии
+    input.accept = '.pdf,.png,.jpg,.jpeg';
+    input.onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const btn = document.getElementById('order-upd-upload-btn');
+      const prev = btn ? btn.textContent : '';
+      if (btn) btn.textContent = '⏳ Загрузка...';
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await API.upload('/upload/order-upd', formData);
+        document.getElementById('order-upd-path').value = res.path;
+        if (btn) btn.textContent = '✅ Загружен · Заменить';
+        this._showUpdLink(res.path);
+        Toast.success('УПД загружен');
+      } catch (err) {
+        if (btn) btn.textContent = prev;
+        Toast.error(err.message);
+      }
+    };
+    input.click();
+  },
+
+  /** Показать ссылку «Открыть» и крестик после загрузки/в форме с файлом. */
+  _showUpdLink(path) {
+    const link = document.getElementById('order-upd-open');
+    const clear = document.getElementById('order-upd-clear');
+    if (link) {
+      link.href = path || '#';
+      link.hidden = !path;
+    }
+    if (clear) clear.hidden = !path;
+  },
+
+  // Файл отвязан: заказ сохранится без УПД, сам файл остаётся в uploads
+  _clearUpd() {
+    const field = document.getElementById('order-upd-path');
+    if (field) field.value = '';
+    const btn = document.getElementById('order-upd-upload-btn');
+    if (btn) btn.textContent = '📎 Прикрепить УПД';
+    this._showUpdLink('');
   },
 
   async deleteOrder(id) {

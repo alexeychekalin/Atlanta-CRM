@@ -2952,6 +2952,175 @@ input.search-clear-host,
 }
 
 /* =============================================
+   ВЫБОР ЧЕРТЕЖА (в форме заказа)
+   ============================================= */
+.drawing-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(4px);
+}
+
+.drawing-picker__panel {
+  display: flex;
+  flex-direction: column;
+  width: 560px;
+  max-width: 100%;
+  max-height: 80vh;
+  background: var(--bg-card);
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.drawing-picker__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawing-picker__title {
+  font-weight: 700;
+  font-size: 1rem;
+  color: var(--text-primary);
+}
+
+.drawing-picker__sub {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.drawing-picker__close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
+.drawing-picker__close:hover { background: var(--bg-tertiary); }
+
+.drawing-picker__search {
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.drawing-picker__list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.drawing-picker__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 18px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.drawing-picker__item:hover:not(:disabled) { background: var(--bg-tertiary); }
+
+.drawing-picker__item.is-added {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.drawing-picker__icon {
+  flex: none;
+  font-size: 1.1rem;
+}
+
+.drawing-picker__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.drawing-picker__name {
+  font-weight: 600;
+  font-size: 0.88rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawing-picker__meta {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drawing-picker__sum {
+  flex: none;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--accent-teal);
+  font-variant-numeric: tabular-nums;
+}
+
+.drawing-picker__flag {
+  flex: none;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.drawing-picker__empty {
+  padding: 24px 18px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* === УПД в форме заказа === */
+.form-hint {
+  font-weight: 400;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.upd-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.upd-file__link {
+  font-size: 0.8rem;
+  color: var(--accent-teal);
+  font-weight: 600;
+}
+
+.upd-file__link[hidden] { display: none; }
+
+/* =============================================
    КАЛЬКУЛЯТОР — таблица BOM
    ============================================= */
 /* Длинное название компонента растягивало колонку и распирало всю таблицу:
@@ -4500,6 +4669,24 @@ input.search-clear-host,
   .report-row {
     padding: 9px 10px;
   }
+
+  /* === Выбор чертежа на телефоне === */
+  .drawing-picker {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .drawing-picker__panel {
+    width: 100%;
+    max-height: 88vh;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .drawing-picker__item {
+    padding: 12px 16px;
+  }
+
+  .drawing-picker__flag { display: none; }
 
   /* === BOM на телефоне === */
   /* Таблица на 8 колонок не помещается; на узком экране строка остаётся

@@ -127,11 +127,18 @@ router.post('/', auth, async (req, res) => {
     await client.query('BEGIN');
 
     const { client_id, principal_id, order_date, status, items, comment,
-            invoice_number, payment_date, tracking_number } = req.body;
+            invoice_number, payment_date, tracking_number,
+            upd_number, upd_date } = req.body;
     const invoice_path = req.body.invoice_path ? normalizeUploadPath(req.body.invoice_path) : null;
     if (req.body.invoice_path && !invoice_path) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Недопустимый путь к счёту' });
+    }
+    // УПД — отдельный файл документа; путь тоже только из /uploads
+    const upd_path = req.body.upd_path ? normalizeUploadPath(req.body.upd_path) : null;
+    if (req.body.upd_path && !upd_path) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Недопустимый путь к УПД' });
     }
 
     if (!client_id || !principal_id || !Array.isArray(items) || items.length === 0) {
@@ -166,12 +173,14 @@ router.post('/', auth, async (req, res) => {
 
     const orderResult = await client.query(
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct, commission_amount, total,
-       level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, payment_date, tracking_number, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *`,
+       level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, payment_date, tracking_number,
+       upd_path, upd_number, upd_date, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING *`,
       [orderNumber, client_id, principal_id, order_date || new Date(), status || 'new',
        calculation.subtotal, commPct, commissionAmount, total, calculation.level.markupPct,
        vat.rate, vat.amount, comment || null, invoice_path || null, invoice_number || null,
-       payment_date || null, tracking_number || null, req.user.id]
+       payment_date || null, tracking_number || null,
+       upd_path || null, upd_number || null, upd_date || null, req.user.id]
     );
     const order = orderResult.rows[0];
 
@@ -214,7 +223,8 @@ router.put('/:id', auth, async (req, res) => {
     await pgClient.query('BEGIN');
 
     const { client_id, principal_id, order_date, status, items, comment,
-            invoice_number, payment_date, tracking_number } = req.body;
+            invoice_number, payment_date, tracking_number,
+            upd_number, upd_date } = req.body;
     // Путь к счёту принимаем только из /uploads; иначе сохраняем прежнее значение
     const invoice_path = req.body.invoice_path
       ? normalizeUploadPath(req.body.invoice_path)
@@ -222,6 +232,11 @@ router.put('/:id', auth, async (req, res) => {
     if (req.body.invoice_path && !invoice_path) {
       await pgClient.query('ROLLBACK');
       return res.status(400).json({ error: 'Недопустимый путь к счёту' });
+    }
+    const upd_path = req.body.upd_path ? normalizeUploadPath(req.body.upd_path) : undefined;
+    if (req.body.upd_path && !upd_path) {
+      await pgClient.query('ROLLBACK');
+      return res.status(400).json({ error: 'Недопустимый путь к УПД' });
     }
 
     if (status && !items) {
@@ -242,7 +257,7 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(400).json({ error: 'Клиент, принципал и позиции обязательны' });
     }
 
-    const existing = await pgClient.query('SELECT id, invoice_path, order_date FROM orders WHERE id = $1', [req.params.id]);
+    const existing = await pgClient.query('SELECT id, invoice_path, upd_path, order_date FROM orders WHERE id = $1', [req.params.id]);
     if (existing.rows.length === 0) {
       await pgClient.query('ROLLBACK');
       return res.status(404).json({ error: 'Заказ не найден' });
@@ -271,18 +286,21 @@ router.put('/:id', auth, async (req, res) => {
     const commissionAmount = Math.round(calculation.subtotal * commPct) / 100;
     const total = calculation.subtotal;
     const nextInvoicePath = invoice_path !== undefined ? invoice_path : existing.rows[0].invoice_path;
+    const nextUpdPath = upd_path !== undefined ? upd_path : existing.rows[0].upd_path;
 
     const orderResult = await pgClient.query(
       `UPDATE orders SET client_id = $1, principal_id = $2, order_date = $3, status = $4,
        subtotal = $5, commission_pct = $6, commission_amount = $7, total = $8,
        level_markup_pct = $9, vat_rate = $10, vat_amount = $11, comment = $12,
        invoice_path = $13, invoice_number = $14, payment_date = $15, tracking_number = $16,
+       upd_path = $17, upd_number = $18, upd_date = $19,
        updated_at = NOW()
-       WHERE id = $17 RETURNING *`,
+       WHERE id = $20 RETURNING *`,
       [client_id, principal_id, order_date || existing.rows[0].order_date, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total,
        calculation.level.markupPct, vat.rate, vat.amount, comment || null,
        nextInvoicePath, invoice_number || null, payment_date || null, tracking_number || null,
+       nextUpdPath, upd_number || null, upd_date || null,
        req.params.id]
     );
 
@@ -354,6 +372,42 @@ router.delete('/:id', auth, async (req, res) => {
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   } finally {
     if (pgClient) pgClient.release();
+  }
+});
+
+// PATCH /api/orders/:id/upd — прикрепить/заменить УПД.
+// Один файл на заказ: при исправлениях старый документ заменяется новым.
+router.patch('/:id/upd', auth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const { upd_number, upd_date } = body;
+
+    // upd_path: undefined — «не трогать», null/'' — отвязать, строка — новый файл
+    let nextPath;
+    if (body.upd_path === undefined) {
+      nextPath = undefined;
+    } else if (body.upd_path === null || body.upd_path === '') {
+      nextPath = null;
+    } else {
+      nextPath = normalizeUploadPath(body.upd_path);
+      if (!nextPath) return res.status(400).json({ error: 'Недопустимый путь к УПД' });
+    }
+
+    const result = await db.query(
+      `UPDATE orders SET
+         upd_path = CASE WHEN $1::boolean THEN $2 ELSE upd_path END,
+         upd_number = COALESCE($3, upd_number),
+         upd_date = COALESCE($4::date, upd_date),
+         updated_at = NOW()
+       WHERE id = $5 RETURNING *`,
+      [nextPath !== undefined, nextPath === undefined ? null : nextPath,
+       upd_number || null, upd_date || null, req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Заказ не найден' });
+    return res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Ошибка обновления УПД:', err);
+    return res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
 

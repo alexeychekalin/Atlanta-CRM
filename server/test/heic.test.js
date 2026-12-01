@@ -176,9 +176,11 @@ test('все точки загрузки фото принимают HEIC и к�
 test('file_type в ответе берётся по фактическому файлу, а не по имени с телефона', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/routes/upload.js'), 'utf8');
   assert.match(source, /function uploadedFileType\(req\)/);
+  // 7 маршрутов: image, avatar, drawing, component-doc, component-drawing,
+  // client-file, library-file, order-upd (УПД тоже может прийти как PNG/JPEG)
   assert.equal(
     (source.match(/file_type: uploadedFileType\(req\)/g) || []).length,
-    6,
+    7,
     'file_type должен считаться по файлу на диске во всех маршрутах загрузки'
   );
   // originalname допустим только в проверке сигнатуры — там он ещё .heic
