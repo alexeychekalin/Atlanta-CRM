@@ -36,6 +36,8 @@
     "demo:data": "node dev/data.js",
     "db:init:full": "npm run db:init && npm run db:catalog",
     "demo:init:full": "npm run demo:init && npm run demo:catalog",
+    "files:orphans": "node scripts/find-orphan-files.js",
+    "demo:files:orphans": "node dev/run.js scripts/find-orphan-files.js",
     "telegram:check": "node scripts/telegram_check.js"
   },
   "dependencies": {
