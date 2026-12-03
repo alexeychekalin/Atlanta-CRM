@@ -123,7 +123,81 @@ test('УПД: в форме есть номер, дата и файл с огр�
   assert.match(body, /id="order-upd-number"/);
   assert.match(body, /id="order-upd-date"/);
   assert.match(body, /id="order-upd-path"/);
-  assert.match(body, /PDF, PNG или JPEG/);
+  assert.match(body, /PDF, PNG, JPEG/);
+});
+
+test('спецификация к счёту: поле в форме, форматы и отвязка файла', () => {
+  const { page, sandbox } = loadOrders();
+  sandbox.document.getElementById = (id) => ({
+    id, value: '', innerHTML: '', checked: false, style: {},
+    options: [], selectedOptions: [], addEventListener() {}, appendChild() {}, remove() {},
+  });
+  let body = '';
+  sandbox.Modal.open = ({ body: b }) => { body = b; };
+  page._openOrderModal(null, []);
+
+  // поле стоит в блоке счёта, рядом с файлом счёта и УПД
+  assert.match(body, /id="order-invoice-spec-path"/);
+  assert.match(body, /id="order-invoice-spec-name"/);
+  assert.match(body, /DOC, PDF, PNG, JPEG/);
+
+  // сервер принимает ровно то же, что форма
+  const upload = read('server/src/routes/upload.js');
+  const filter = upload.match(/const specFilter = extensionFilter\(\s*\[([^\]]+)\]/);
+  assert.ok(filter, 'фильтр форматов спецификации не найден');
+  const formats = filter[1].match(/'([^']+)'/g).map(x => x.replace(/'/g, ''));
+  assert.deepEqual(formats.sort(),
+    ['.doc', '.docx', '.pdf', '.png', '.jpg', '.jpeg'].sort());
+  assert.match(upload, /router\.post\('\/order-spec', auth, canEditOrders, uploadInvoiceSpec\.single\('file'\), verifyUploadedFile/);
+});
+
+test('спецификация: загрузка шлёт файл на order-spec, имя сохраняется, «отвязать» очищает', async () => {
+  const { page, sandbox } = loadOrders();
+  const state = {
+    'order-invoice-spec-path': { value: '' },
+    'order-invoice-spec-name': { value: '' },
+  };
+  const texts = {};
+  sandbox.document.getElementById = (id) => {
+    if (state[id]) return state[id];
+    if (id === 'order-invoice-spec-upload-btn') {
+      return { get textContent() { return texts.btn || ''; }, set textContent(v) { texts.btn = v; } };
+    }
+    if (id === 'order-invoice-spec-open' || id === 'order-invoice-spec-clear') {
+      return { href: '', hidden: true };
+    }
+    return null;
+  };
+  let uploadedTo = null;
+  sandbox.API.upload = async (url) => {
+    uploadedTo = url;
+    return {
+      path: '/uploads/documents/spec_1.docx',
+      // сервер отдаёт имя файла с телефона/компьютера: на диске он лежит
+      // под сгенерированным именем, а менеджеру нужно узнаваемое
+      originalname: 'Спецификация 1809.docx',
+    };
+  };
+
+  const created = [];
+  sandbox.document.createElement = () => {
+    const el = { type: '', accept: '', click() {}, addEventListener() {} };
+    created.push(el);
+    return el;
+  };
+  page._uploadInvoiceSpec();
+  const input = created[0];
+  assert.equal(input.accept, '.doc,.docx,.pdf,.png,.jpg,.jpeg');
+
+  await input.onchange({ target: { files: [{ name: 'Спецификация 1809.docx' }] } });
+  assert.equal(uploadedTo, '/upload/order-spec');
+  assert.equal(state['order-invoice-spec-path'].value, '/uploads/documents/spec_1.docx');
+  assert.equal(state['order-invoice-spec-name'].value, 'Спецификация 1809.docx');
+  assert.match(texts.btn, /Спецификация 1809\.docx/, 'кнопка должна показывать имя файла');
+
+  page._clearInvoiceSpec();
+  assert.equal(state['order-invoice-spec-path'].value, '');
+  assert.equal(state['order-invoice-spec-name'].value, '');
 });
 
 test('УПД: загрузка шлёт файл на order-upd, «отвязать» очищает поле', async () => {
@@ -191,4 +265,33 @@ test('чертёж: уже добавленный не предлагается 
     : []);
   assert.equal(page._drawingAlreadyAdded(7), true);
   assert.equal(page._drawingAlreadyAdded(8), false);
+});
+
+test('блок «Счёт, оплата и доставка» — компактная сетка, а не шесть строк', () => {
+  const css = read('client/css/styles.css');
+  const page = read('client/js/pages/orders.js');
+
+  // блок собран сеткой: девять полей по три в ряд вместо стопки form-row
+  assert.match(page, /class="order-docs"/);
+  assert.match(page, /class="order-docs__grid"/);
+  assert.doesNotMatch(
+    page.slice(page.indexOf('class="order-docs"'), page.indexOf('Позиции заказа')),
+    /class="form-row"/,
+    'внутри блока остались form-row — они снова растянут его в столбик'
+  );
+
+  const grid = css.match(/\.order-docs__grid \{([\s\S]*?)\}/);
+  assert.ok(grid, 'нет стилей сетки блока');
+  assert.match(grid[1], /display: grid/);
+  assert.match(grid[1], /repeat\(3, minmax\(0, 1fr\)\)/);
+
+  // на телефоне — одна колонка, иначе поля сожмутся до нечитаемого
+  assert.match(css, /@media \(max-width: 560px\) \{\s*\.order-docs__grid \{\s*grid-template-columns: minmax\(0, 1fr\)/);
+});
+
+test('номер заказа в форме показан в подписи поля, а не отдельной строкой', () => {
+  const page = read('client/js/pages/orders.js');
+  // отдельная строка под полем увеличивала высоту ряда и разъезжалась с соседями
+  assert.match(page, /<label>Номер счёта <span class="form-hint" id="order-number-preview"/);
+  assert.doesNotMatch(page, /order-docs__number-hint/);
 });

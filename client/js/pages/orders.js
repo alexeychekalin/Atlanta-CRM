@@ -352,8 +352,8 @@ const OrdersPage = {
       `;
 
       // --- Блок «Счёт, оплата, доставка»: свёрнут, если пуст.
-      const hasDocs = order.invoice_number || order.invoice_path || order.payment_date
-        || order.tracking_number || order.upd_path || order.upd_number;
+      const hasDocs = order.invoice_number || order.invoice_path || order.invoice_spec_path
+        || order.payment_date || order.tracking_number || order.upd_path || order.upd_number;
       const docsOpen = this.isGroupOpen('order-docs');
       const docsHtml = hasDocs ? `
         <div class="order-view__group">
@@ -368,6 +368,14 @@ const OrdersPage = {
                   <span class="order-view__field-value">
                     ${order.invoice_number ? esc(order.invoice_number) : 'файл'}${order.invoice_date ? ` от ${Table.formatDate(order.invoice_date)}` : ''}
                     ${order.invoice_path ? `<a href="${safeUrl(order.invoice_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>` : ''}
+                  </span>
+                </div>` : ''}
+              ${order.invoice_spec_path ? `
+                <div class="order-view__field">
+                  <span class="order-view__field-label">Спецификация</span>
+                  <span class="order-view__field-value">
+                    <span class="order-view__file-name">${esc(order.invoice_spec_name || 'файл')}</span>
+                    <a href="${safeUrl(order.invoice_spec_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>
                   </span>
                 </div>` : ''}
               ${order.upd_path || order.upd_number ? `
@@ -586,15 +594,17 @@ const OrdersPage = {
             <textarea class="form-control" id="order-comment" rows="2">${isEdit ? esc(order.comment) : ''}</textarea>
           </div>
 
-          <div style="margin-top:12px;padding:14px;background:var(--bg-main);border-radius:10px;border:1px solid var(--border)">
-            <div style="font-weight:600;font-size:0.9rem;margin-bottom:10px;color:var(--text-secondary)">📄 Счёт, оплата и доставка</div>
-            <div class="form-row">
+          <!-- Счёт, оплата и доставка — служебные реквизиты, а не основной
+               сюжет формы. В сетке по три поля они занимают три строки вместо
+               шести, а файлы стоят рядом с тем, к чему относятся. -->
+          <div class="order-docs">
+            <div class="order-docs__head">📄 Счёт, оплата и доставка</div>
+            <div class="order-docs__grid">
               <div class="form-group">
-                <label>Номер счёта</label>
+                <label>Номер счёта <span class="form-hint" id="order-number-preview" title="Номер заказа"></span></label>
                 <input type="text" class="form-control" id="order-invoice-number"
                        value="${isEdit ? esc(order.invoice_number) : ''}" placeholder="1809"
                        oninput="OrdersPage._updateNumberPreview()">
-                <div class="form-hint">Номер заказа будет: <strong id="order-number-preview"></strong></div>
               </div>
               <div class="form-group">
                 <label>Дата счёта</label>
@@ -602,33 +612,50 @@ const OrdersPage = {
                        value="${isEdit && order.invoice_date ? order.invoice_date.split('T')[0] : ''}"
                        onchange="OrdersPage._updateNumberPreview()">
               </div>
-            </div>
-            <div class="form-row">
               <div class="form-group">
                 <label>Дата оплаты</label>
                 <input type="date" class="form-control" id="order-payment-date" value="${isEdit && order.payment_date ? order.payment_date.split('T')[0] : ''}">
               </div>
-            </div>
-            <div class="form-row">
               <div class="form-group">
                 <label>Трек-номер</label>
                 <input type="text" class="form-control" id="order-tracking-number" value="${isEdit ? (order.tracking_number || '') : ''}" placeholder="Номер отслеживания">
               </div>
-              <div class="form-group">
+              <div class="form-group order-docs__cell--file">
                 <label>Файл счёта</label>
-                <div style="display:flex;gap:8px;align-items:center">
+                <div class="doc-file">
                   <input type="hidden" id="order-invoice-path" value="${isEdit ? (order.invoice_path || '') : ''}">
                   <button type="button" class="btn btn-secondary btn-sm" id="order-invoice-upload-btn" onclick="OrdersPage._uploadInvoice()">
-                    ${isEdit && order.invoice_path ? '✅ Загружен · Заменить' : '📎 Прикрепить'}
+                    ${isEdit && order.invoice_path ? '✅ Заменить' : '📎 Прикрепить'}
                   </button>
-                  ${isEdit && order.invoice_path ? `<a href="${order.invoice_path}" target="_blank" style="font-size:0.8rem;color:var(--accent-teal)">Открыть ↗</a>` : ''}
+                  <a href="${isEdit && order.invoice_path ? safeUrl(order.invoice_path) : '#'}" target="_blank" rel="noopener"
+                     class="doc-file__link" id="order-invoice-open" ${isEdit && order.invoice_path ? '' : 'hidden'}>Открыть ↗</a>
+                  <button type="button" class="btn btn-icon btn-sm btn-danger" id="order-invoice-clear"
+                          onclick="OrdersPage._clearInvoice()" title="Отвязать файл"
+                          ${isEdit && order.invoice_path ? '' : 'hidden'}>✕</button>
                 </div>
               </div>
-            </div>
 
-            <!-- УПД: один финальный файл на заказ. Если документ исправят,
-                 старый заменяется новым — истории версий не держим. -->
-            <div class="form-row">
+              <!-- Спецификация к счёту: перечень позиций и согласованные цены.
+                   Один файл, как у счёта и УПД; при исправлениях заменяется. -->
+              <div class="form-group order-docs__cell--file">
+                <label>Спецификация <span class="form-hint">DOC, PDF, PNG, JPEG</span></label>
+                <div class="doc-file">
+                  <input type="hidden" id="order-invoice-spec-path" value="${isEdit ? (order.invoice_spec_path || '') : ''}">
+                  <input type="hidden" id="order-invoice-spec-name" value="${isEdit ? esc(order.invoice_spec_name || '') : ''}">
+                  <button type="button" class="btn btn-secondary btn-sm doc-file__btn--name" id="order-invoice-spec-upload-btn"
+                          onclick="OrdersPage._uploadInvoiceSpec()" title="${isEdit && order.invoice_spec_path ? 'Заменить спецификацию' : 'Прикрепить спецификацию'}">
+                    ${isEdit && order.invoice_spec_path ? `📄 ${esc(order.invoice_spec_name || 'файл')}` : '📎 Прикрепить'}
+                  </button>
+                  <a href="${isEdit && order.invoice_spec_path ? safeUrl(order.invoice_spec_path) : '#'}" target="_blank" rel="noopener"
+                     class="doc-file__link" id="order-invoice-spec-open" ${isEdit && order.invoice_spec_path ? '' : 'hidden'}>Открыть ↗</a>
+                  <button type="button" class="btn btn-icon btn-sm btn-danger" id="order-invoice-spec-clear"
+                          onclick="OrdersPage._clearInvoiceSpec()" title="Отвязать файл"
+                          ${isEdit && order.invoice_spec_path ? '' : 'hidden'}>✕</button>
+                </div>
+              </div>
+
+              <!-- УПД: один финальный файл на заказ. Если документ исправят,
+                   старый заменяется новым — истории версий не держим. -->
               <div class="form-group">
                 <label>Номер УПД</label>
                 <input type="text" class="form-control" id="order-upd-number" value="${isEdit ? esc(order.upd_number || '') : ''}" placeholder="УПД-001">
@@ -637,19 +664,19 @@ const OrdersPage = {
                 <label>Дата УПД</label>
                 <input type="date" class="form-control" id="order-upd-date" value="${isEdit && order.upd_date ? order.upd_date.split('T')[0] : ''}">
               </div>
-            </div>
-            <div class="form-group">
-              <label>Файл УПД <span class="form-hint">PDF, PNG или JPEG</span></label>
-              <div class="upd-file">
-                <input type="hidden" id="order-upd-path" value="${isEdit ? (order.upd_path || '') : ''}">
-                <button type="button" class="btn btn-secondary btn-sm" id="order-upd-upload-btn" onclick="OrdersPage._uploadUpd()">
-                  ${isEdit && order.upd_path ? '✅ Загружен · Заменить' : '📎 Прикрепить УПД'}
-                </button>
-                <a href="${isEdit && order.upd_path ? safeUrl(order.upd_path) : '#'}" target="_blank" rel="noopener"
-                   class="upd-file__link" id="order-upd-open" ${isEdit && order.upd_path ? '' : 'hidden'}>Открыть ↗</a>
-                <button type="button" class="btn btn-icon btn-sm btn-danger" id="order-upd-clear"
-                        onclick="OrdersPage._clearUpd()" title="Отвязать файл"
-                        ${isEdit && order.upd_path ? '' : 'hidden'}>✕</button>
+              <div class="form-group order-docs__cell--file">
+                <label>Файл УПД <span class="form-hint">PDF, PNG, JPEG</span></label>
+                <div class="doc-file">
+                  <input type="hidden" id="order-upd-path" value="${isEdit ? (order.upd_path || '') : ''}">
+                  <button type="button" class="btn btn-secondary btn-sm" id="order-upd-upload-btn" onclick="OrdersPage._uploadUpd()">
+                    ${isEdit && order.upd_path ? '✅ Заменить' : '📎 Прикрепить'}
+                  </button>
+                  <a href="${isEdit && order.upd_path ? safeUrl(order.upd_path) : '#'}" target="_blank" rel="noopener"
+                     class="doc-file__link" id="order-upd-open" ${isEdit && order.upd_path ? '' : 'hidden'}>Открыть ↗</a>
+                  <button type="button" class="btn btn-icon btn-sm btn-danger" id="order-upd-clear"
+                          onclick="OrdersPage._clearUpd()" title="Отвязать файл"
+                          ${isEdit && order.upd_path ? '' : 'hidden'}>✕</button>
+                </div>
               </div>
             </div>
           </div>
@@ -1315,10 +1342,15 @@ const OrdersPage = {
     if (!number) {
       // Счёт ещё не вписан: «б/н от 05.12.2026» выглядело бы так, будто
       // счёт уже выставлен. Говорим прямо, что номер появится позже.
-      node.textContent = 'б/н — появится, когда впишете счёт';
+      // Коротко: подпись стоит в одной строке с названием поля.
+      node.textContent = 'б/н, пока нет счёта';
+      node.title = 'Номер заказа появится, когда впишете счёт';
       return;
     }
-    node.textContent = OrderNumber.build(number, date);
+    const built = OrderNumber.build(number, date);
+    node.textContent = built;
+    // Подпись может обрезаться в узкой колонке — полный номер в подсказке
+    node.title = `Номер заказа: ${built}`;
   },
 
   async saveOrder(id) {
@@ -1332,6 +1364,9 @@ const OrdersPage = {
     const invoice_path = document.getElementById('order-invoice-path')?.value || null;
     const payment_date = document.getElementById('order-payment-date')?.value || null;
     const tracking_number = document.getElementById('order-tracking-number')?.value.trim() || null;
+    // Спецификация: пустая строка — осознанное «файла нет», а не «не трогать»
+    const invoice_spec_path = document.getElementById('order-invoice-spec-path')?.value || '';
+    const invoice_spec_name = document.getElementById('order-invoice-spec-name')?.value || '';
     const upd_number = document.getElementById('order-upd-number')?.value.trim() || null;
     const upd_date = document.getElementById('order-upd-date')?.value || null;
     // upd_path в форме есть всегда (скрытое поле), поэтому пустая строка —
@@ -1392,6 +1427,7 @@ const OrdersPage = {
     try {
       const payload = { client_id, principal_id, order_date, status, comment, items,
                         invoice_number, invoice_date, invoice_path, payment_date, tracking_number,
+                        invoice_spec_path, invoice_spec_name,
                         upd_number, upd_date, upd_path };
       if (id) {
         await API.put(`/orders/${id}`, payload);
@@ -1415,20 +1451,85 @@ const OrdersPage = {
     input.onchange = async (e) => {
       if (!e.target.files[0]) return;
       const btn = document.getElementById('order-invoice-upload-btn');
-      if (btn) btn.textContent = '✅ Загрузка...';
+      const prev = btn ? btn.textContent : '';
+      if (btn) btn.textContent = '⏳ Загрузка…';
       try {
         const formData = new FormData();
         formData.append('file', e.target.files[0]);
         const res = await API.upload('/upload/drawing', formData);
         document.getElementById('order-invoice-path').value = res.path;
-        if (btn) btn.textContent = `✅ ${e.target.files[0].name}`;
+        if (btn) btn.textContent = '✅ Заменить';
+        this._showDocLink('order-invoice-open', 'order-invoice-clear', res.path);
         Toast.success('Счёт загружен');
       } catch (err) {
-        if (btn) btn.textContent = '❌ Ошибка';
+        if (btn) btn.textContent = prev;
         Toast.error(err.message);
       }
     };
     input.click();
+  },
+
+  /** Счёт отвязан: заказ сохранится без файла, сам файл остаётся в uploads. */
+  _clearInvoice() {
+    const field = document.getElementById('order-invoice-path');
+    if (field) field.value = '';
+    const btn = document.getElementById('order-invoice-upload-btn');
+    if (btn) btn.textContent = '📎 Прикрепить';
+    this._showDocLink('order-invoice-open', 'order-invoice-clear', '');
+  },
+
+  // === Спецификация к счёту: один файл, при исправлении заменяется ===
+  _uploadInvoiceSpec() {
+    const input = document.createElement('input');
+    input.type = 'file';
+    // ровно то, что принимает сервер: рабочий документ поставщика
+    input.accept = '.doc,.docx,.pdf,.png,.jpg,.jpeg';
+    input.onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const btn = document.getElementById('order-invoice-spec-upload-btn');
+      const prev = btn ? btn.textContent : '';
+      if (btn) btn.textContent = '⏳ Загрузка…';
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await API.upload('/upload/order-spec', formData);
+        document.getElementById('order-invoice-spec-path').value = res.path;
+        // Имя с диска (spec_1759...docx) менеджеру ничего не говорит —
+        // сохраняем то, как файл назывался у него
+        const name = res.originalname || file.name || '';
+        const nameField = document.getElementById('order-invoice-spec-name');
+        if (nameField) nameField.value = name;
+        if (btn) btn.textContent = `📄 ${name || 'файл'}`;
+        this._showDocLink('order-invoice-spec-open', 'order-invoice-spec-clear', res.path);
+        Toast.success('Спецификация загружена');
+      } catch (err) {
+        if (btn) btn.textContent = prev;
+        Toast.error(err.message);
+      }
+    };
+    input.click();
+  },
+
+  _clearInvoiceSpec() {
+    for (const id of ['order-invoice-spec-path', 'order-invoice-spec-name']) {
+      const field = document.getElementById(id);
+      if (field) field.value = '';
+    }
+    const btn = document.getElementById('order-invoice-spec-upload-btn');
+    if (btn) btn.textContent = '📎 Прикрепить';
+    this._showDocLink('order-invoice-spec-open', 'order-invoice-spec-clear', '');
+  },
+
+  /** Показать/спрятать «Открыть» и крестик у файла: путь пуст — файла нет. */
+  _showDocLink(linkId, clearId, path) {
+    const link = document.getElementById(linkId);
+    const clear = document.getElementById(clearId);
+    if (link) {
+      link.href = path || '#';
+      link.hidden = !path;
+    }
+    if (clear) clear.hidden = !path;
   },
 
   // === УПД: один файл на заказ, при исправлении заменяется ===
@@ -1461,13 +1562,7 @@ const OrdersPage = {
 
   /** Показать ссылку «Открыть» и крестик после загрузки/в форме с файлом. */
   _showUpdLink(path) {
-    const link = document.getElementById('order-upd-open');
-    const clear = document.getElementById('order-upd-clear');
-    if (link) {
-      link.href = path || '#';
-      link.hidden = !path;
-    }
-    if (clear) clear.hidden = !path;
+    this._showDocLink('order-upd-open', 'order-upd-clear', path);
   },
 
   // Файл отвязан: заказ сохранится без УПД, сам файл остаётся в uploads

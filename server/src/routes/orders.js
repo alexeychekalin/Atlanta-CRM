@@ -139,6 +139,17 @@ async function findInvoiceOwner(runner, invoiceNumber, invoiceDate, excludeId = 
   return result.rows[0] || null;
 }
 
+/* Спецификация к счёту: путь и человеческое имя файла.
+   Путь — только из /uploads (как у счёта и УПД). Имя приходит с клиента, но
+   ему нельзя верить в HTML, поэтому чистим: убираем путь, угловые скобки и
+   ограничиваем длину. Пустое имя не ошибка — покажем имя файла с диска. */
+function invoiceSpecName(value) {
+  if (value === null || value === undefined) return null;
+  const base = String(value).replace(/\\/g, '/').split('/').pop().trim();
+  if (!base) return null;
+  return base.replace(/[<>"']/g, '').slice(0, 255) || null;
+}
+
 /** Ошибка «такой счёт уже занят» в одном месте — для create и update. */
 function invoiceConflict(owner) {
   const error = new Error(`Счёт ${owner.order_number} уже привязан к другому заказу`);
@@ -166,6 +177,17 @@ router.post('/', auth, async (req, res) => {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Недопустимый путь к УПД' });
     }
+    // Спецификация к счёту — рядом со счётом, путь тоже только из /uploads
+    const invoice_spec_path = req.body.invoice_spec_path
+      ? normalizeUploadPath(req.body.invoice_spec_path)
+      : null;
+    if (req.body.invoice_spec_path && !invoice_spec_path) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Недопустимый путь к спецификации' });
+    }
+    const invoice_spec_name = invoice_spec_path
+      ? invoiceSpecName(req.body.invoice_spec_name)
+      : null;
 
     if (!client_id || !principal_id || !Array.isArray(items) || items.length === 0) {
       await client.query('ROLLBACK');
@@ -212,12 +234,14 @@ router.post('/', auth, async (req, res) => {
     const orderResult = await client.query(
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct, commission_amount, total,
        level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, invoice_date, payment_date, tracking_number,
+       invoice_spec_path, invoice_spec_name,
        upd_path, upd_number, upd_date, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING *`,
       [orderNumber, client_id, principal_id, orderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total, calculation.level.markupPct,
        vat.rate, vat.amount, comment || null, invoice_path || null, invoice_number || null,
        invDate, payment_date || null, tracking_number || null,
+       invoice_spec_path, invoice_spec_name,
        upd_path || null, upd_number || null, upd_date || null, req.user.id]
     );
     const order = orderResult.rows[0];
@@ -280,6 +304,22 @@ router.put('/:id', auth, async (req, res) => {
       await pgClient.query('ROLLBACK');
       return res.status(400).json({ error: 'Недопустимый путь к УПД' });
     }
+    // Спецификация: поле не прислали — не трогаем; прислали пустое — отвязать
+    let invoice_spec_path;
+    if (req.body.invoice_spec_path === undefined) {
+      invoice_spec_path = undefined;
+    } else if (!req.body.invoice_spec_path) {
+      invoice_spec_path = null;
+    } else {
+      invoice_spec_path = normalizeUploadPath(req.body.invoice_spec_path);
+      if (!invoice_spec_path) {
+        await pgClient.query('ROLLBACK');
+        return res.status(400).json({ error: 'Недопустимый путь к спецификации' });
+      }
+    }
+    const invoice_spec_name = invoice_spec_path
+      ? invoiceSpecName(req.body.invoice_spec_name)
+      : (invoice_spec_path === null ? null : undefined);
 
     if (status && !items) {
       const result = await pgClient.query(
@@ -300,7 +340,9 @@ router.put('/:id', auth, async (req, res) => {
     }
 
     const existing = await pgClient.query(
-      'SELECT id, invoice_path, upd_path, order_date, invoice_number, invoice_date FROM orders WHERE id = $1',
+      `SELECT id, invoice_path, invoice_spec_path, invoice_spec_name, upd_path,
+              order_date, invoice_number, invoice_date
+         FROM orders WHERE id = $1`,
       [req.params.id]
     );
     if (existing.rows.length === 0) {
@@ -332,6 +374,14 @@ router.put('/:id', auth, async (req, res) => {
     const total = calculation.subtotal;
     const nextInvoicePath = invoice_path !== undefined ? invoice_path : existing.rows[0].invoice_path;
     const nextUpdPath = upd_path !== undefined ? upd_path : existing.rows[0].upd_path;
+    // Имя спецификации не теряется, когда менеджер правит заказ без замены
+    // файла: новое имя приходит только вместе с новым файлом.
+    const nextSpecPath = invoice_spec_path !== undefined
+      ? invoice_spec_path
+      : existing.rows[0].invoice_spec_path;
+    const nextSpecName = invoice_spec_path === undefined
+      ? existing.rows[0].invoice_spec_name
+      : invoice_spec_name;
 
     // Номер заказа следует за счётом: поменяли счёт — поменялся и номер.
     // Дата счёта: присланная, иначе прежняя, иначе дата заказа.
@@ -364,14 +414,16 @@ router.put('/:id', auth, async (req, res) => {
        subtotal = $5, commission_pct = $6, commission_amount = $7, total = $8,
        level_markup_pct = $9, vat_rate = $10, vat_amount = $11, comment = $12,
        invoice_path = $13, invoice_number = $14, invoice_date = $15, payment_date = $16, tracking_number = $17,
-       upd_path = $18, upd_number = $19, upd_date = $20,
-       order_number = $21,
+       invoice_spec_path = $18, invoice_spec_name = $19,
+       upd_path = $20, upd_number = $21, upd_date = $22,
+       order_number = $23,
        updated_at = NOW()
-       WHERE id = $22 RETURNING *`,
+       WHERE id = $24 RETURNING *`,
       [client_id, principal_id, nextOrderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total,
        calculation.level.markupPct, vat.rate, vat.amount, comment || null,
        nextInvoicePath, nextInvoiceNumber, nextInvoiceDate, payment_date || null, tracking_number || null,
+       nextSpecPath, nextSpecName,
        nextUpdPath, upd_number || null, upd_date || null,
        nextOrderNumber,
        req.params.id]
@@ -480,6 +532,39 @@ router.patch('/:id/upd', auth, async (req, res) => {
     return res.json(result.rows[0]);
   } catch (err) {
     console.error('Ошибка обновления УПД:', err);
+    return res.status(500).json({ error: 'Внутренняя ошибка сервера' });
+  }
+});
+
+// PATCH /api/orders/:id/invoice-spec — прикрепить/отвязать спецификацию к счёту.
+// Один файл на заказ, как у счёта и УПД: при исправлениях заменяется.
+router.patch('/:id/invoice-spec', auth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    // invoice_spec_path: undefined — «не трогать», null/'' — отвязать, строка — новый файл
+    let nextPath;
+    if (body.invoice_spec_path === undefined) {
+      nextPath = undefined;
+    } else if (body.invoice_spec_path === null || body.invoice_spec_path === '') {
+      nextPath = null;
+    } else {
+      nextPath = normalizeUploadPath(body.invoice_spec_path);
+      if (!nextPath) return res.status(400).json({ error: 'Недопустимый путь к спецификации' });
+    }
+
+    const result = await db.query(
+      `UPDATE orders SET
+         invoice_spec_path = CASE WHEN $1::boolean THEN $2 ELSE invoice_spec_path END,
+         invoice_spec_name = CASE WHEN $1::boolean THEN $3 ELSE invoice_spec_name END,
+         updated_at = NOW()
+       WHERE id = $4 RETURNING *`,
+      [nextPath !== undefined, nextPath === undefined ? null : nextPath,
+       nextPath ? invoiceSpecName(body.invoice_spec_name) : null, req.params.id]
+    );
+    if (result.rows.length === 0) return res.status(404).json({ error: 'Заказ не найден' });
+    return res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Ошибка обновления спецификации:', err);
     return res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });

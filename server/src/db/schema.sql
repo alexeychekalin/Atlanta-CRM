@@ -138,6 +138,11 @@ CREATE TABLE IF NOT EXISTS orders (
   invoice_date DATE,
   payment_date DATE,
   tracking_number VARCHAR(255),
+  -- Спецификация к счёту: перечень позиций и согласованные цены. Один файл,
+  -- при исправлениях заменяется. Имя — своё, на диске файл лежит под
+  -- сгенерированным именем.
+  invoice_spec_path VARCHAR(500),
+  invoice_spec_name VARCHAR(255),
   -- УПД: один финальный файл на заказ. При исправлениях файл заменяется,
   -- история не нужна — бухгалтерии важен актуальный документ.
   upd_path VARCHAR(500),

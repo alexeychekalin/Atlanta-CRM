@@ -3121,20 +3121,110 @@ input.search-clear-host,
   letter-spacing: 0;
 }
 
-.upd-file {
+/* ── Счёт, оплата и доставка в форме заказа ────────────────────────────
+   Блок служебный: шесть строк полей отжимали позиции заказа вниз, хотя
+   это главное в форме. Сетка кладёт по три поля в строку, а на узком
+   экране сама схлопывается в одну колонку — без отдельного медиазапроса,
+   поэтому телефоны с любой шириной получают читаемую раскладку. */
+.order-docs {
+  margin-top: 12px;
+  padding: 10px 12px 2px;
+  background: var(--bg-main);
+  border-radius: 10px;
+  border: 1px solid var(--border);
+}
+
+.order-docs__head {
+  font-weight: 600;
+  font-size: 0.9rem;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+}
+
+/* Три колонки на десктопе: реквизиты счёта, затем оплата и трек, затем УПД.
+   Поля файлов идут в общем потоке — отдельного места им не нужно, кнопка
+   с именем файла сама обрезает длинный хвост. */
+.order-docs__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0 12px;
+}
+
+.order-docs .form-group {
+  margin-bottom: 10px;
+  min-width: 0;
+}
+
+/* Подпись поля: слева название, справа — то, что иначе пришлось бы писать
+   отдельной строкой под полем (форматы файла, номер заказа). Отдельная
+   строка увеличивала высоту ряда, и три поля в строке разъезжались. */
+.order-docs label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 18px;
+}
+
+.order-docs .form-hint {
+  margin-top: 0;
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+/* Подпись справа от названия поля не должна распирать колонку:
+   «1809 от 20.11.2026» целиком не влезет — обрезаем хвост, полное в title. */
+.order-docs label .form-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+@media (max-width: 900px) {
+  .order-docs__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .order-docs__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Строка файла: кнопка, «Открыть» и крестик в одну линию, с переносом */
+.doc-file {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  min-height: 34px;
 }
 
-.upd-file__link {
-  font-size: 0.8rem;
+.doc-file__link {
+  font-size: 0.78rem;
   color: var(--accent-teal);
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.upd-file__link[hidden] { display: none; }
+.doc-file__link[hidden],
+.doc-file [hidden] { display: none; }
+
+/* Длинное имя спецификации не должно распирать поле: обрезаем хвост,
+   полное имя — в title (его же видно в карточке заказа). */
+.doc-file__btn--name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.order-view__file-name {
+  overflow-wrap: anywhere;
+}
 
 /* =============================================
    КАЛЬКУЛЯТОР — таблица BOM

@@ -92,6 +92,14 @@ const updFilter = extensionFilter(
   'УПД принимается только в PDF, PNG или JPEG'
 );
 
+// Спецификация к счёту — рабочий документ, а не скан для архива: её правят
+// в Word и Excel, поэтому помимо PDF и картинок принимаем .doc/.docx.
+// Сигнатура .doc (OLE2) и .docx (ZIP) проверяется в verifyUploadedFile.
+const specFilter = extensionFilter(
+  ['.pdf', '.png', '.jpg', '.jpeg', '.doc', '.docx'],
+  'Спецификация принимается в DOC, DOCX, PDF, PNG или JPEG'
+);
+
 // Документы в карточку клиента: договоры, счета, письма, презентации и фото.
 // Раздел «Документы» карточки — не только сканы: люди кладут туда Word, Excel,
 // PowerPoint и обычный текст, поэтому формат не сужаем до PDF и картинок.
@@ -126,6 +134,12 @@ const uploadDrawing = multer({
 const uploadUpd = multer({
   storage: buildStorage(documentsDir, 'upd'),
   fileFilter: updFilter,
+  limits: { fileSize: 20 * 1024 * 1024 },
+});
+
+const uploadInvoiceSpec = multer({
+  storage: buildStorage(documentsDir, 'spec'),
+  fileFilter: specFilter,
   limits: { fileSize: 20 * 1024 * 1024 },
 });
 
@@ -352,6 +366,14 @@ router.post('/component-drawing', auth, canEditComponents, uploadCompDrawing.sin
 // POST /api/upload/order-upd — УПД к заказу (PDF, PNG, JPEG)
 router.post('/order-upd', auth, canEditOrders, uploadUpd.single('file'), verifyUploadedFile, convertHeicUpload, fixPhotoOrientation, (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
+  return fileResponse(req, res, 'documents', { file_type: uploadedFileType(req) });
+});
+
+// POST /api/upload/order-spec — спецификация к счёту (DOC, DOCX, PDF, PNG, JPEG)
+router.post('/order-spec', auth, canEditOrders, uploadInvoiceSpec.single('file'), verifyUploadedFile, convertHeicUpload, fixPhotoOrientation, (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Файл не загружен' });
+  // originalname нужен заказу: на диске файл лежит как spec_1759...docx,
+  // а менеджер должен видеть «Спецификация 1809.docx»
   return fileResponse(req, res, 'documents', { file_type: uploadedFileType(req) });
 });
 
