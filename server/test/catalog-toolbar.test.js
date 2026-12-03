@@ -57,3 +57,29 @@ test('каталог: на телефоне счётчик и кнопка де�
   assert.match(section, /\.comp-toolbar__add \{[^}]*order: 11/);
   assert.match(section, /\.comp-toolbar__add \{[^}]*flex: 0 0 auto/);
 });
+
+/* Регрессия: каталог шире окна, правые плитки доступны только при
+   растягивании браузера. Причина — не сетка (она auto-fill и перестраивается
+   сама), а automatic minimum size у flex-колонки: .main-content и .content-area
+   не могли сжаться уже содержимого, а лента чипсов требовала всю свою ширину
+   (в боевом каталоге 11 категорий ≈ 1200px). Измерено в браузере: при окне
+   1024px страница была 1327px, 6 плиток из 12 уходили за край. */
+test('каталог: колонка контента сжимается, а не распирает страницу', () => {
+  const main = css.match(/\.main-content \{[\s\S]*?\}/)[0];
+  assert.match(main, /min-width:\s*0/,
+    '.main-content — flex-элемент: без min-width: 0 его ширина равна min-content содержимого');
+
+  const area = css.match(/\.content-area \{[\s\S]*?\}/)[0];
+  assert.match(area, /min-width:\s*0/,
+    '.content-area без min-width: 0 раздувается по самому широкому ряду на странице');
+});
+
+test('каталог: лента чипсов не требует всю ширину чипсов', () => {
+  const block = css.match(/\.comp-chips \{[\s\S]*?\}/)[0];
+  assert.match(block, /overflow-x: auto/);
+  // прокручиваемый контейнер всё равно имеет min-content по сумме детей,
+  // если не разрешить ему сжиматься
+  assert.match(block, /min-width:\s*0/,
+    '.comp-chips должен уметь сжиматься: иначе 11 категорий задают ширину всей странице');
+  assert.match(block, /max-width:\s*100%/);
+});

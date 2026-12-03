@@ -614,6 +614,10 @@ input, select, textarea, button {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  /* Без min-width: 0 flex-элемент не может сжаться уже своего содержимого
+     (automatic minimum size): широкий ряд вроде чипсов категорий распирал
+     колонку шире экрана, и правый край каталога обрезался. */
+  min-width: 0;
 }
 
 .top-bar {
@@ -656,6 +660,10 @@ input, select, textarea, button {
   flex: 1;
   padding: 28px;
   animation: fadeIn 0.3s ease;
+  /* То же, что у .main-content: не даём содержимому страницы задать
+     ширину колонки. Иначе сетка плиток вылезает за экран вместо того,
+     чтобы перестроиться в меньшее число колонок. */
+  min-width: 0;
 }
 
 /* =============================================
@@ -3349,6 +3357,11 @@ input.search-clear-host,
   padding-bottom: 4px;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  /* Прокручиваемая лента не должна требовать всю ширину своих чипсов:
+     иначе min-content контейнера равен сумме чипсов (у боевого каталога
+     это ~1200px), и каталог шире экрана — правые плитки обрезаются. */
+  min-width: 0;
+  max-width: 100%;
 }
 
 .comp-chips::-webkit-scrollbar { display: none; }
@@ -4855,6 +4868,13 @@ input.search-clear-host,
 
   .content-area {
     padding: 8px;
+  }
+
+  /* Полоса вкладок «выпускается» ровно на отступ контента (здесь 8px):
+     при margin -12px от правила 768px она вылезала за экран на 4px. */
+  .tabs-header {
+    margin: 0 -8px;
+    padding: 0 8px;
   }
 
   /* Even more compact table wrapper on tiny screens */
