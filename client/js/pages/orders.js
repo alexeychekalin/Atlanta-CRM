@@ -1,4 +1,46 @@
 /* Orders Page — расширенная версия */
+/* Номер заказа = номер счёта + дата счёта («1809 от 20.11.2026»).
+   Правило одно и то же на сервере (services/order-number.js) и здесь:
+   в списке и карточке номер должен собираться так же, как в базе. */
+const OrderNumber = {
+  MONTHS: ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'],
+
+  isoDate(value) {
+    if (!value) return '';
+    const text = String(value);
+    const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+    const ru = text.match(/^(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})/);
+    if (ru) return `${ru[3]}-${ru[2].padStart(2, '0')}-${ru[1].padStart(2, '0')}`;
+    return '';
+  },
+
+  /** '2026-11-20' → '20.11.2026' */
+  formatDate(value) {
+    const iso = this.isoDate(value);
+    if (!iso) return '';
+    const [y, m, d] = iso.split('-');
+    return `${d}.${m}.${y}`;
+  },
+
+  /** '2026-11-20' → '20 ноября 2026' */
+  formatDateLong(value) {
+    const iso = this.isoDate(value);
+    if (!iso) return '';
+    const [y, m, d] = iso.split('-');
+    return `${Number(d)} ${this.MONTHS[Number(m) - 1]} ${y}`;
+  },
+
+  /** «1809 от 20.11.2026», «1809» или «б/н» */
+  build(invoiceNumber, invoiceDate) {
+    const number = String(invoiceNumber || '').trim();
+    const date = this.formatDate(invoiceDate);
+    const head = number || 'б/н';
+    return date ? `${head} от ${date}` : head;
+  },
+};
+
 const OrdersPage = {
   filters: { status: '', client_id: '', search: '', page: 1, groupBy: '' },
   clients: [],
@@ -128,7 +170,7 @@ const OrdersPage = {
           <tbody>
             ${orders.map(o => `
               <tr style="cursor:pointer" onclick="OrdersPage.viewOrder(${o.id})" title="Нажмите для просмотра заказа">
-                <td class="font-mono">${esc(o.order_number)}${o.invoice_number || o.invoice_path ? ' <span title="Счёт" style="font-size:0.75rem">📄</span>' : ''}${o.tracking_number ? ' <span title="Трек" style="font-size:0.75rem">🚚</span>' : ''}</td>
+                <td class="font-mono">${esc(o.order_number)}${o.tracking_number ? ' <span title="Трек" style="font-size:0.75rem">🚚</span>' : ''}${o.invoice_path ? ' <span title="Есть файл счёта" style="font-size:0.75rem">📄</span>' : ''}</td>
                 <td>${Table.formatDate(o.order_date)}</td>
                 <td><a href="#" onclick="event.stopPropagation();App.navigateTo('client-profile',${o.client_id});return false" class="client-link">${esc(o.client_name) || '—'}</a></td>
                 <td>${esc(o.principal_name) || '—'}</td>
@@ -257,6 +299,11 @@ const OrdersPage = {
         <div class="order-view__head">
           <div class="order-view__head-main">
             <div class="order-view__number">${esc(order.order_number)}${this._copyButton(order.order_number, 'Номер заказа')}</div>
+            <div class="order-view__sub">
+              ${order.invoice_number
+                ? `Счёт ${esc(order.invoice_number)}${order.invoice_date ? ` от ${Table.formatDate(order.invoice_date)}` : ''}`
+                : (order.invoice_date ? `Счёт от ${Table.formatDate(order.invoice_date)} — номер не указан` : 'Счёт ещё не выставлен')}
+            </div>
             <div class="order-view__badges">
               ${Table.statusBadge(order.status)}
               <span class="order-view__date">${Table.formatDate(order.order_date)}</span>
@@ -318,7 +365,8 @@ const OrdersPage = {
               ${order.invoice_number || order.invoice_path ? `
                 <div class="order-view__field">
                   <span class="order-view__field-label">Счёт</span>
-                  <span class="order-view__field-value">${order.invoice_number ? esc(order.invoice_number) : 'файл'}
+                  <span class="order-view__field-value">
+                    ${order.invoice_number ? esc(order.invoice_number) : 'файл'}${order.invoice_date ? ` от ${Table.formatDate(order.invoice_date)}` : ''}
                     ${order.invoice_path ? `<a href="${safeUrl(order.invoice_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>` : ''}
                   </span>
                 </div>` : ''}
@@ -543,8 +591,19 @@ const OrdersPage = {
             <div class="form-row">
               <div class="form-group">
                 <label>Номер счёта</label>
-                <input type="text" class="form-control" id="order-invoice-number" value="${isEdit ? esc(order.invoice_number) : ''}" placeholder="СЧ-001">
+                <input type="text" class="form-control" id="order-invoice-number"
+                       value="${isEdit ? esc(order.invoice_number) : ''}" placeholder="1809"
+                       oninput="OrdersPage._updateNumberPreview()">
+                <div class="form-hint">Номер заказа будет: <strong id="order-number-preview"></strong></div>
               </div>
+              <div class="form-group">
+                <label>Дата счёта</label>
+                <input type="date" class="form-control" id="order-invoice-date"
+                       value="${isEdit && order.invoice_date ? order.invoice_date.split('T')[0] : ''}"
+                       onchange="OrdersPage._updateNumberPreview()">
+              </div>
+            </div>
+            <div class="form-row">
               <div class="form-group">
                 <label>Дата оплаты</label>
                 <input type="date" class="form-control" id="order-payment-date" value="${isEdit && order.payment_date ? order.payment_date.split('T')[0] : ''}">
@@ -625,6 +684,17 @@ const OrdersPage = {
     }
 
     this.recalcTotals();
+    // Номер по счёту показываем сразу: при создании это «б/н», при
+    // редактировании — уже собранный номер
+    this._updateNumberPreview();
+    if (!isEdit) {
+      // дата счёта по умолчанию — сегодня: счёт обычно выставляют в день заказа
+      const dateInput = document.getElementById('order-invoice-date');
+      if (dateInput && !dateInput.value) {
+        dateInput.value = new Date().toISOString().split('T')[0];
+        this._updateNumberPreview();
+      }
+    }
   },
 
   async _onClientChange() {
@@ -1236,6 +1306,21 @@ const OrdersPage = {
     }
   },
 
+  /** Живой предпросмотр: «1809 от 20.11.2026», пока менеджер вписывает счёт. */
+  _updateNumberPreview() {
+    const node = document.getElementById('order-number-preview');
+    if (!node) return;
+    const number = (document.getElementById('order-invoice-number')?.value || '').trim();
+    const date = document.getElementById('order-invoice-date')?.value || '';
+    if (!number) {
+      // Счёт ещё не вписан: «б/н от 05.12.2026» выглядело бы так, будто
+      // счёт уже выставлен. Говорим прямо, что номер появится позже.
+      node.textContent = 'б/н — появится, когда впишете счёт';
+      return;
+    }
+    node.textContent = OrderNumber.build(number, date);
+  },
+
   async saveOrder(id) {
     const client_id = document.getElementById('order-client').value;
     const principal_id = document.getElementById('order-principal').value;
@@ -1243,6 +1328,7 @@ const OrdersPage = {
     const status = document.getElementById('order-status').value;
     const comment = document.getElementById('order-comment').value;
     const invoice_number = document.getElementById('order-invoice-number')?.value.trim() || null;
+    const invoice_date = document.getElementById('order-invoice-date')?.value || null;
     const invoice_path = document.getElementById('order-invoice-path')?.value || null;
     const payment_date = document.getElementById('order-payment-date')?.value || null;
     const tracking_number = document.getElementById('order-tracking-number')?.value.trim() || null;
@@ -1305,7 +1391,7 @@ const OrdersPage = {
 
     try {
       const payload = { client_id, principal_id, order_date, status, comment, items,
-                        invoice_number, invoice_path, payment_date, tracking_number,
+                        invoice_number, invoice_date, invoice_path, payment_date, tracking_number,
                         upd_number, upd_date, upd_path };
       if (id) {
         await API.put(`/orders/${id}`, payload);

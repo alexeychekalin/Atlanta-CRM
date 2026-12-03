@@ -4,6 +4,7 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const { calculateItems, getVatSettings, calculateVat } = require('../services/pricing');
 const { normalizeUploadPath } = require('../utils/files');
+const orderNumberOf = require('../services/order-number').orderNumber;
 const PDFDocument = require('pdfkit');
 const path = require('path');
 const fs = require('fs');
@@ -254,13 +255,9 @@ router.post('/:id/convert', auth, async (req, res) => {
     }
     const commissionAmount = subtotal * commPct / 100;
 
-    // Генерируем номер заказа
-    const lastOrder = await pgClient.query("SELECT order_number FROM orders ORDER BY id DESC LIMIT 1");
-    let orderNum = 'ORD-0001';
-    if (lastOrder.rows.length) {
-      const n = parseInt(lastOrder.rows[0].order_number.replace(/\D/g, '')) || 0;
-      orderNum = `ORD-${String(n + 1).padStart(4, '0')}`;
-    }
+    // Счёт на этом шаге ещё не выставлен: номер заказа — «б/н», потом
+    // менеджер впишет счёт, и номер пересоберётся как «1809 от 20.11.2026».
+    const orderNum = orderNumberOf(null, null);
 
     // Создаём заказ
     const orderResult = await pgClient.query(

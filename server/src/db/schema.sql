@@ -131,6 +131,9 @@ CREATE TABLE IF NOT EXISTS orders (
   comment TEXT,
   invoice_path VARCHAR(500),
   invoice_number VARCHAR(100),
+  -- Номер заказа собирается как «<номер счёта> от <дата счёта>».
+  -- Дата счёта — отдельно от order_date: счёт выставляют и раньше, и позже.
+  invoice_date DATE,
   payment_date DATE,
   tracking_number VARCHAR(255),
   -- УПД: один финальный файл на заказ. При исправлениях файл заменяется,

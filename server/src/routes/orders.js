@@ -3,6 +3,7 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const { calculateItems, getVatSettings, calculateVat } = require('../services/pricing');
 const { normalizeUploadPath } = require('../utils/files');
+const orderNumberOf = require('../services/order-number').orderNumber;
 
 const router = express.Router();
 
@@ -113,11 +114,36 @@ router.get('/:id', auth, async (req, res) => {
   }
 });
 
-// Генерация номера заказа
-async function generateOrderNumber() {
-  const result = await db.query("SELECT MAX(id) as max_id FROM orders");
-  const nextId = (result.rows[0].max_id || 0) + 1;
-  return `ORD-${String(nextId).padStart(4, '0')}`;
+/* Номер заказа = «<номер счёта> от <дата счёта>».
+   ORD-0001 жил только внутри CRM: в счёте, УПД и переписке с клиентом его
+   не было, и менеджер всё равно называл заказ по счёту. Счёт ещё не
+   выставлен — номер «б/н», потом он обновится вместе с номером счёта. */
+async function makeOrderNumber(invoiceNumber, invoiceDate, runner = db) {
+  return orderNumberOf(invoiceNumber, invoiceDate);
+}
+
+/* Один счёт не должен стать двумя заказами. Проверяем до вставки, чтобы
+   отдать понятную ошибку, а не «duplicate key value». Уникальный индекс
+   в базе остаётся страховкой от гонки. */
+async function findInvoiceOwner(runner, invoiceNumber, invoiceDate, excludeId = null) {
+  if (!invoiceNumber || !String(invoiceNumber).trim()) return null;
+  const params = [String(invoiceNumber).trim(), invoiceDate || null];
+  let query = `SELECT id, order_number FROM orders
+                WHERE invoice_number = $1
+                  AND COALESCE(invoice_date, order_date) = COALESCE($2::date, order_date)`;
+  if (excludeId) {
+    params.push(excludeId);
+    query += ` AND id <> $${params.length}`;
+  }
+  const result = await runner.query(query + ' LIMIT 1', params);
+  return result.rows[0] || null;
+}
+
+/** Ошибка «такой счёт уже занят» в одном месте — для create и update. */
+function invoiceConflict(owner) {
+  const error = new Error(`Счёт ${owner.order_number} уже привязан к другому заказу`);
+  error.status = 409;
+  return error;
 }
 
 // POST /api/orders — создать заказ
@@ -127,7 +153,7 @@ router.post('/', auth, async (req, res) => {
     await client.query('BEGIN');
 
     const { client_id, principal_id, order_date, status, items, comment,
-            invoice_number, payment_date, tracking_number,
+            invoice_number, invoice_date, payment_date, tracking_number,
             upd_number, upd_date } = req.body;
     const invoice_path = req.body.invoice_path ? normalizeUploadPath(req.body.invoice_path) : null;
     if (req.body.invoice_path && !invoice_path) {
@@ -169,17 +195,29 @@ router.post('/', auth, async (req, res) => {
     const vat = calculateVat(calculation.subtotal, vatSettings);
     const commissionAmount = Math.round(calculation.subtotal * commPct) / 100;
     const total = calculation.subtotal;
-    const orderNumber = await generateOrderNumber();
+
+    // Номер заказа — по счёту. Дату счёта берём присланную, иначе дату заказа:
+    // счёт выставляют в тот же день, что и заводят заказ.
+    const orderDate = order_date || new Date();
+    const invDate = invoice_date || null;
+    const dateForNumber = invDate || orderDate;
+    const orderNumber = await makeOrderNumber(invoice_number, dateForNumber, client);
+
+    const owner = await findInvoiceOwner(client, invoice_number, dateForNumber);
+    if (owner) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ error: invoiceConflict(owner).message });
+    }
 
     const orderResult = await client.query(
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct, commission_amount, total,
-       level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, payment_date, tracking_number,
+       level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, invoice_date, payment_date, tracking_number,
        upd_path, upd_number, upd_date, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21) RETURNING *`,
-      [orderNumber, client_id, principal_id, order_date || new Date(), status || 'new',
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING *`,
+      [orderNumber, client_id, principal_id, orderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total, calculation.level.markupPct,
        vat.rate, vat.amount, comment || null, invoice_path || null, invoice_number || null,
-       payment_date || null, tracking_number || null,
+       invDate, payment_date || null, tracking_number || null,
        upd_path || null, upd_number || null, upd_date || null, req.user.id]
     );
     const order = orderResult.rows[0];
@@ -209,6 +247,10 @@ router.post('/', auth, async (req, res) => {
     res.status(201).json(fullOrder.rows[0]);
   } catch (err) {
     await client.query('ROLLBACK');
+    // Уникальный индекс — страховка от двух одновременных заявок на один счёт
+    if (err.code === '23505' && /invoice_number/.test(err.constraint || err.message || '')) {
+      return res.status(409).json({ error: 'Этот счёт уже привязан к другому заказу' });
+    }
     console.error('Ошибка создания заказа:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   } finally {
@@ -223,7 +265,7 @@ router.put('/:id', auth, async (req, res) => {
     await pgClient.query('BEGIN');
 
     const { client_id, principal_id, order_date, status, items, comment,
-            invoice_number, payment_date, tracking_number,
+            invoice_number, invoice_date, payment_date, tracking_number,
             upd_number, upd_date } = req.body;
     // Путь к счёту принимаем только из /uploads; иначе сохраняем прежнее значение
     const invoice_path = req.body.invoice_path
@@ -257,7 +299,10 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(400).json({ error: 'Клиент, принципал и позиции обязательны' });
     }
 
-    const existing = await pgClient.query('SELECT id, invoice_path, upd_path, order_date FROM orders WHERE id = $1', [req.params.id]);
+    const existing = await pgClient.query(
+      'SELECT id, invoice_path, upd_path, order_date, invoice_number, invoice_date FROM orders WHERE id = $1',
+      [req.params.id]
+    );
     if (existing.rows.length === 0) {
       await pgClient.query('ROLLBACK');
       return res.status(404).json({ error: 'Заказ не найден' });
@@ -288,19 +333,47 @@ router.put('/:id', auth, async (req, res) => {
     const nextInvoicePath = invoice_path !== undefined ? invoice_path : existing.rows[0].invoice_path;
     const nextUpdPath = upd_path !== undefined ? upd_path : existing.rows[0].upd_path;
 
+    // Номер заказа следует за счётом: поменяли счёт — поменялся и номер.
+    // Дата счёта: присланная, иначе прежняя, иначе дата заказа.
+    const nextOrderDate = order_date || existing.rows[0].order_date;
+    const nextInvoiceNumber = invoice_number || null;
+    // Счёт убрали — дата счёта больше не имеет смысла: иначе заказ
+    // назывался бы «б/н от 01.12.2026», будто счёт есть.
+    const nextInvoiceDate = nextInvoiceNumber
+      ? (invoice_date || existing.rows[0].invoice_date || null)
+      : null;
+    const nextOrderNumber = await makeOrderNumber(
+      nextInvoiceNumber,
+      nextInvoiceDate || nextOrderDate,
+      pgClient
+    );
+
+    const owner = await findInvoiceOwner(
+      pgClient,
+      nextInvoiceNumber,
+      nextInvoiceDate || nextOrderDate,
+      req.params.id
+    );
+    if (owner) {
+      await pgClient.query('ROLLBACK');
+      return res.status(409).json({ error: invoiceConflict(owner).message });
+    }
+
     const orderResult = await pgClient.query(
       `UPDATE orders SET client_id = $1, principal_id = $2, order_date = $3, status = $4,
        subtotal = $5, commission_pct = $6, commission_amount = $7, total = $8,
        level_markup_pct = $9, vat_rate = $10, vat_amount = $11, comment = $12,
-       invoice_path = $13, invoice_number = $14, payment_date = $15, tracking_number = $16,
-       upd_path = $17, upd_number = $18, upd_date = $19,
+       invoice_path = $13, invoice_number = $14, invoice_date = $15, payment_date = $16, tracking_number = $17,
+       upd_path = $18, upd_number = $19, upd_date = $20,
+       order_number = $21,
        updated_at = NOW()
-       WHERE id = $20 RETURNING *`,
-      [client_id, principal_id, order_date || existing.rows[0].order_date, status || 'new',
+       WHERE id = $22 RETURNING *`,
+      [client_id, principal_id, nextOrderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total,
        calculation.level.markupPct, vat.rate, vat.amount, comment || null,
-       nextInvoicePath, invoice_number || null, payment_date || null, tracking_number || null,
+       nextInvoicePath, nextInvoiceNumber, nextInvoiceDate, payment_date || null, tracking_number || null,
        nextUpdPath, upd_number || null, upd_date || null,
+       nextOrderNumber,
        req.params.id]
     );
 
@@ -414,24 +487,49 @@ router.patch('/:id/upd', auth, async (req, res) => {
 // PATCH /api/orders/:id/invoice — обновить данные счёта/оплаты/трека
 router.patch('/:id/invoice', auth, async (req, res) => {
   try {
-    const { invoice_number, payment_date, tracking_number } = req.body;
+    const { invoice_number, invoice_date, payment_date, tracking_number } = req.body;
     const invoice_path = req.body.invoice_path ? normalizeUploadPath(req.body.invoice_path) : null;
     if (req.body.invoice_path && !invoice_path) {
       return res.status(400).json({ error: 'Недопустимый путь к счёту' });
     }
+
+    const existing = await db.query(
+      'SELECT order_date, invoice_number, invoice_date FROM orders WHERE id = $1',
+      [req.params.id]
+    );
+    if (existing.rows.length === 0) return res.status(404).json({ error: 'Заказ не найден' });
+
+    // Номер заказа = номер счёта + дата счёта, поэтому при смене счёта он
+    // пересобирается. Поля, которые не прислали, остаются прежними.
+    const nextNumber = invoice_number !== undefined ? invoice_number : existing.rows[0].invoice_number;
+    const nextDate = invoice_date !== undefined ? invoice_date : existing.rows[0].invoice_date;
+    const dateForNumber = nextDate || existing.rows[0].order_date;
+    const nextOrderNumber = await makeOrderNumber(nextNumber, dateForNumber);
+
+    const owner = await findInvoiceOwner(db, nextNumber, dateForNumber, req.params.id);
+    if (owner) {
+      return res.status(409).json({ error: invoiceConflict(owner).message });
+    }
+
     const result = await db.query(
       `UPDATE orders SET
        invoice_path = COALESCE($1, invoice_path),
        invoice_number = COALESCE($2, invoice_number),
-       payment_date = COALESCE($3, payment_date),
-       tracking_number = COALESCE($4, tracking_number),
+       invoice_date = COALESCE($3, invoice_date),
+       payment_date = COALESCE($4, payment_date),
+       tracking_number = COALESCE($5, tracking_number),
+       order_number = $6,
        updated_at = NOW()
-       WHERE id = $5 RETURNING *`,
-      [invoice_path || null, invoice_number || null, payment_date || null, tracking_number || null, req.params.id]
+       WHERE id = $7 RETURNING *`,
+      [invoice_path || null, invoice_number || null, invoice_date || null,
+       payment_date || null, tracking_number || null,
+       nextOrderNumber, req.params.id]
     );
-    if (result.rows.length === 0) return res.status(404).json({ error: 'Заказ не найден' });
     res.json(result.rows[0]);
   } catch (err) {
+    if (err.code === '23505' && /invoice_number/.test(err.constraint || err.message || '')) {
+      return res.status(409).json({ error: 'Этот счёт уже привязан к другому заказу' });
+    }
     console.error('Ошибка обновления счёта:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }

@@ -1800,6 +1800,14 @@ textarea.form-control {
   word-break: break-word;
 }
 
+/* Подпись под номером: из чего собран номер заказа (номер и дата счёта).
+   Нужна, когда счёт ещё не выставлен — видно, почему номер «б/н». */
+.order-view__sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
 .order-view__badges {
   display: flex;
   flex-wrap: wrap;

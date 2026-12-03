@@ -47,7 +47,9 @@ test('УПД: пути принимаются только из /uploads, а nul
   assert.match(orders, /normalizeUploadPath\(body\.upd_path\)/);
   // в создании и обновлении заказа поля тоже сохраняются
   assert.match(orders, /upd_path, upd_number, upd_date, created_by/);
-  assert.match(orders, /upd_path = \$17, upd_number = \$18, upd_date = \$19/);
+  // номера параметров сдвигаются, когда в UPDATE добавляют колонки:
+  // проверяем порядок полей, а не конкретные номера
+  assert.match(orders, /upd_path = \$\d+, upd_number = \$\d+, upd_date = \$\d+/);
 });
 
 function loadOrders() {
