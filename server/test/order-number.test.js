@@ -115,3 +115,30 @@ test('клиент: в форме есть дата счёта и предпро
   // дата счёта уходит на сервер вместе с номером
   assert.match(page, /invoice_number, invoice_date, invoice_path/);
 });
+
+test('номер заказа не уникален: два заказа без счёта за один день — норма', () => {
+  const schema = read('server/src/db/schema.sql');
+  // UNIQUE на order_number роняла второй «б/н от <дата>» пятисоткой
+  const ordersTable = schema.match(/CREATE TABLE IF NOT EXISTS orders \([\s\S]*?\n\);/)[0];
+  assert.doesNotMatch(
+    ordersTable,
+    /order_number[^,\n]*UNIQUE/,
+    'order_number снова UNIQUE — два заказа без счёта за один день снова дадут 500'
+  );
+
+  const migration = read('server/src/db/migration_order_number_provisional.sql');
+  assert.match(migration, /ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_order_number_key/);
+  // живая база создана старой схемой: без DROP в миграции UNIQUE останется
+  assert.match(migration, /order_number = 'б\/н от '/);
+});
+
+test('seed не выдумывает ORD-: демо-заказы без счёта получают «б/н»', () => {
+  const seed = read('server/src/db/seed.js');
+  assert.doesNotMatch(seed, /ORD-\$\{/, 'seed.js снова генерирует ORD-');
+  assert.match(seed, /orderNumber\(null, o\.date\)/);
+});
+
+test('демо-лента не ссылается на несуществующие номера ORD-', () => {
+  const demo = read('server/dev/demo-seed.js');
+  assert.doesNotMatch(demo, /ORD-\d/, 'в демо-ленте остались ORD-номера');
+});

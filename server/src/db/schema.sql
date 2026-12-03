@@ -116,7 +116,9 @@ CREATE TABLE IF NOT EXISTS products (
 -- Заказы
 CREATE TABLE IF NOT EXISTS orders (
   id SERIAL PRIMARY KEY,
-  order_number VARCHAR(50) UNIQUE NOT NULL,
+  -- Без UNIQUE: у заказа без счёта номер временный («б/н от <дата>») и у двух
+  -- заказов за один день совпадает. Уникален счёт — orders_invoice_number_date_uidx.
+  order_number VARCHAR(50) NOT NULL,
   client_id INT REFERENCES clients(id) ON DELETE SET NULL,
   principal_id INT REFERENCES principals(id) ON DELETE SET NULL,
   order_date DATE NOT NULL DEFAULT CURRENT_DATE,

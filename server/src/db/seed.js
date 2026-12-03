@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const db = require('../db');
+const { orderNumber } = require('../services/order-number');
 
 async function seed() {
   // Демо-записи (3 клиента, 5 услуг, 4 заказа) нужны только для витрины.
@@ -95,7 +96,6 @@ async function seed() {
         { clientId: 1, principalId: 1, status: 'new', date: '2024-08-10', items: [{ productId: 2, name: 'Разработка сайта', price: 150000, qty: 1 }] },
       ];
 
-      let orderNum = 1;
       for (const o of orderData) {
         const subtotal = o.items.reduce((sum, item) => sum + item.price * item.qty, 0);
         const commPct = 10;
@@ -103,12 +103,14 @@ async function seed() {
         const commAmount = subtotal * commPct / 100;
         const total = subtotal;
 
-        const orderNumber = `ORD-${String(orderNum).padStart(4, '0')}`;
-        // Существующий заказ не пересоздаём — deploy можно запускать повторно
+        // Демо-заказы заводятся без счёта — значит и номер у них временный,
+        // «б/н от <дата заказа>», как у любого заказа до выставления счёта.
+        // Такой же номер старым демо-заказам присвоит миграция, поэтому
+        // проверка по номеру не даст задвоить их при повторном deploy.
+        const orderNumberValue = orderNumber(null, o.date);
         const existing = await db.query(
-          'SELECT id FROM orders WHERE order_number = $1', [orderNumber]);
+          'SELECT id FROM orders WHERE order_number = $1', [orderNumberValue]);
         if (existing.rows.length > 0) {
-          orderNum++;
           continue;
         }
 
@@ -116,7 +118,7 @@ async function seed() {
           `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct, commission_amount, total, created_by)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
            RETURNING id`,
-          [orderNumber, o.clientId, o.principalId, o.date, o.status, subtotal, commPct, commAmount, total, 1]
+          [orderNumberValue, o.clientId, o.principalId, o.date, o.status, subtotal, commPct, commAmount, total, 1]
         );
         const orderId = res.rows[0].id;
 
@@ -127,7 +129,6 @@ async function seed() {
             [orderId, item.productId, item.name, item.price, item.qty, item.price * item.qty]
           );
         }
-        orderNum++;
       }
       console.log('✅ Тестовые заказы готовы (4 шт.)');
     }
