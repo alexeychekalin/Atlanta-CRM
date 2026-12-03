@@ -161,7 +161,7 @@ router.get('/by-principal', auth, async (req, res) => {
     const result = await db.query(query, params);
     res.json({ data: result.rows });
   } catch (err) {
-    console.error('Ошибка отчёта по принципалам:', err);
+    console.error('Ошибка отчёта по агентам:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
@@ -272,7 +272,7 @@ router.get('/export/excel', auth, hasPermission('reports', 'export'), async (req
     periodCell.alignment = { horizontal: 'center' };
 
     // Заголовки столбцов
-    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма без вознаграждения', '% вознаграждения', 'Вознаграждение', 'Итого'];
+    const headers = ['№ заказа', 'Дата', 'Клиент', 'Агент', 'Статус', 'Сумма без вознаграждения', '% вознаграждения', 'Вознаграждение', 'Итого'];
     const headerRow = sheet.addRow(headers);
     headerRow.eachCell((cell) => {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -410,7 +410,7 @@ router.get('/export/pdf', auth, hasPermission('reports', 'export'), async (req, 
     // Таблица
     const tableTop = doc.y;
     const colWidths = [70, 65, 140, 100, 70, 85, 55, 75, 80];
-    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма', '%', 'Вознаграждение', 'Итого'];
+    const headers = ['№ заказа', 'Дата', 'Клиент', 'Агент', 'Статус', 'Сумма', '%', 'Вознаграждение', 'Итого'];
     const rowHeight = 20;
 
     // Заголовок таблицы

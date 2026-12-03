@@ -192,7 +192,7 @@ router.post('/', auth, async (req, res) => {
 
     if (!client_id || !principal_id || !Array.isArray(items) || items.length === 0) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Клиент, принципал и позиции обязательны' });
+      return res.status(400).json({ error: 'Клиент, агент и позиции обязательны' });
     }
 
     const principalResult = await client.query(
@@ -201,7 +201,7 @@ router.post('/', auth, async (req, res) => {
     );
     if (principalResult.rows.length === 0) {
       await client.query('ROLLBACK');
-      return res.status(400).json({ error: 'Принципал не найден' });
+      return res.status(400).json({ error: 'Агент не найден' });
     }
     const commPct = parseFloat(principalResult.rows[0].agent_commission_pct) || 0;
 
@@ -349,7 +349,7 @@ router.put('/:id', auth, async (req, res) => {
 
     if (!client_id || !principal_id || !Array.isArray(items) || items.length === 0) {
       await pgClient.query('ROLLBACK');
-      return res.status(400).json({ error: 'Клиент, принципал и позиции обязательны' });
+      return res.status(400).json({ error: 'Клиент, агент и позиции обязательны' });
     }
 
     const existing = await pgClient.query(
@@ -369,7 +369,7 @@ router.put('/:id', auth, async (req, res) => {
     );
     if (principalResult.rows.length === 0) {
       await pgClient.query('ROLLBACK');
-      return res.status(400).json({ error: 'Принципал не найден' });
+      return res.status(400).json({ error: 'Агент не найден' });
     }
     const commPct = parseFloat(principalResult.rows[0].agent_commission_pct) || 0;
 

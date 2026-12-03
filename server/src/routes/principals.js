@@ -11,7 +11,7 @@ router.get('/', auth, async (req, res) => {
     const result = await db.query('SELECT * FROM principals ORDER BY name ASC');
     res.json({ data: result.rows });
   } catch (err) {
-    console.error('Ошибка получения принципалов:', err);
+    console.error('Ошибка получения агентов:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
@@ -21,11 +21,11 @@ router.get('/:id', auth, async (req, res) => {
   try {
     const result = await db.query('SELECT * FROM principals WHERE id = $1', [req.params.id]);
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Принципал не найден' });
+      return res.status(404).json({ error: 'Агент не найден' });
     }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error('Ошибка получения принципала:', err);
+    console.error('Ошибка получения агента:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
@@ -35,7 +35,7 @@ router.post('/', auth, hasPermission('settings', 'edit'), async (req, res) => {
   try {
     const { name, agent_commission_pct, phone, email, notes } = req.body;
     if (!name) {
-      return res.status(400).json({ error: 'Название принципала обязательно' });
+      return res.status(400).json({ error: 'Название агента обязательно' });
     }
 
     const result = await db.query(
@@ -45,7 +45,7 @@ router.post('/', auth, hasPermission('settings', 'edit'), async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    console.error('Ошибка создания принципала:', err);
+    console.error('Ошибка создания агента:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
@@ -55,7 +55,7 @@ router.put('/:id', auth, hasPermission('settings', 'edit'), async (req, res) => 
   try {
     const { name, agent_commission_pct, phone, email, notes, is_active } = req.body;
     if (!name) {
-      return res.status(400).json({ error: 'Название принципала обязательно' });
+      return res.status(400).json({ error: 'Название агента обязательно' });
     }
 
     const result = await db.query(
@@ -65,11 +65,11 @@ router.put('/:id', auth, hasPermission('settings', 'edit'), async (req, res) => 
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Принципал не найден' });
+      return res.status(404).json({ error: 'Агент не найден' });
     }
     res.json(result.rows[0]);
   } catch (err) {
-    console.error('Ошибка обновления принципала:', err);
+    console.error('Ошибка обновления агента:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
@@ -79,11 +79,11 @@ router.delete('/:id', auth, hasPermission('settings', 'edit'), async (req, res) 
   try {
     const result = await db.query('DELETE FROM principals WHERE id = $1 RETURNING id', [req.params.id]);
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Принципал не найден' });
+      return res.status(404).json({ error: 'Агент не найден' });
     }
-    res.json({ message: 'Принципал удалён' });
+    res.json({ message: 'Агент удалён' });
   } catch (err) {
-    console.error('Ошибка удаления принципала:', err);
+    console.error('Ошибка удаления агента:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });

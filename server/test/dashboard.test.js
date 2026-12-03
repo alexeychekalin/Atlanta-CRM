@@ -160,7 +160,7 @@ test('дашборд: «Общий» показывает продажи за м
   await page.renderGeneral();
   const markup = page._fakeContainer.innerHTML;
 
-  // четыре плитки под модель «агент продаёт, принципал смотрит»
+  // четыре плитки под модель «агент продаёт, агент смотрит»
   for (const label of ['Продажи', 'Моё вознаграждение', 'В работе', 'Ждут закрытия']) {
     assert.ok(markup.includes(label), `нет плитки «${label}»`);
   }

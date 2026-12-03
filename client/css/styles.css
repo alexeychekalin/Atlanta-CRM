@@ -1843,7 +1843,7 @@ textarea.form-control {
   color: var(--text-muted);
 }
 
-/* --- клиент, принципал, контакты --- */
+/* --- клиент, агент, контакты --- */
 .order-view__people {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1882,7 +1882,7 @@ textarea.form-control {
   line-height: 1.5;
 }
 
-/* пояснение под именем принципала: комиссия, ставка */
+/* пояснение под именем агента: комиссия, ставка */
 .order-view__note {
   margin-top: 3px;
   font-size: 0.78rem;

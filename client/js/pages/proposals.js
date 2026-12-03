@@ -186,7 +186,7 @@ const ProposalsPage = {
         </div>
       `;
 
-      // --- Клиент и принципал: телефон и почта сразу, без перехода в карточку.
+      // --- Клиент и агент: телефон и почта сразу, без перехода в карточку.
       //     Название — короткое (ООО «СИС Плюс»): полное юрлицо на телефоне
       //     занимает три строки и вытесняет контакты.
       const clientName = p.client_name || p.client_full_name;
@@ -203,7 +203,7 @@ const ProposalsPage = {
             ${contactLine ? `<div class="order-view__contacts">${contactLine}</div>` : ''}
           </div>
           <div class="order-view__person">
-            <span class="order-view__person-label">Принципал</span>
+            <span class="order-view__person-label">Агент</span>
             <div class="order-view__person-name">${esc(p.principal_name) || '—'}</div>
             ${commissionPct ? `<div class="order-view__note">вознаграждение ${commissionPct}%</div>` : ''}
           </div>
@@ -351,9 +351,9 @@ const ProposalsPage = {
               </label>
             </div>
             <div class="form-group">
-              <label>Принципал</label>
+              <label>Агент</label>
               <select class="form-control" id="prop-principal">
-                <option value="">Без принципала</option>
+                <option value="">Без агента</option>
                 ${this.principals.map((p, i) => `<option value="${p.id}" ${isEdit ? (proposal.principal_id == p.id ? 'selected' : '') : (i === 0 ? 'selected' : '')}>${esc(p.name)}</option>`).join('')}
               </select>
             </div>

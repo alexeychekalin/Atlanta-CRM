@@ -76,7 +76,7 @@ test('сводка: заказы месяца, сумма, выплаты аге
   // В списке только заказы выбранного месяца, свежие сверху
   assert.deepEqual(result.orders.map(o => o.number), ['ORD-0002', 'ORD-0001']);
 
-  // По принципалам — суммы и комиссии внутри месяца
+  // По агентам — суммы и комиссии внутри месяца
   assert.deepEqual(result.principals.map(p => [p.name, p.orders, p.total, p.commission]), [
     ['ООО «Атланта»', 1, 100000, 10000],
     ['ГК «СветоТех»', 1, 50000, 5000],
@@ -265,8 +265,8 @@ test('окно: месяц, заказы, сумма и выплаты аген�
   assert.match(html, /75000\.00 ₽<\/div>\s*<div class="mstats-card__label">Средний чек/);
   assert.match(html, /10\.0% от суммы/);
 
-  // Разбивка по принципалам и таблица заказов месяца
-  assert.match(html, /По принципалам/);
+  // Разбивка по агентам и таблица заказов месяца
+  assert.match(html, /По агентам/);
   assert.match(html, /ООО «Атланта»/);
   assert.match(html, /ORD-0002/);
   assert.match(html, /ORD-0001/);
@@ -289,7 +289,7 @@ test('окно: пустой месяц показывает нули и под�
   const html = page._monthStatsBody(stats);
   assert.match(html, /Заказов за месяц нет/);
   assert.match(html, /За этот месяц заказов нет/);
-  assert.doesNotMatch(html, /По принципалам/);
+  assert.doesNotMatch(html, /По агентам/);
   assert.doesNotMatch(html, /За месяц также/);
   // Нули не превращаются в пустоту или «undefined»
   assert.doesNotMatch(html, /undefined/);

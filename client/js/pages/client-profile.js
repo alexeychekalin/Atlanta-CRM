@@ -364,7 +364,7 @@ const ClientProfilePage = {
 
     const principalRows = principals.length === 0 ? '' : `
       <div class="mstats-block">
-        <div class="mstats-block__title">По принципалам</div>
+        <div class="mstats-block__title">По агентам</div>
         <div class="mstats-principals">
           ${principals.map(item => `
             <div class="mstats-principal">
@@ -810,7 +810,7 @@ const ClientProfilePage = {
         : `
           <div class="table-wrapper">
             <table class="data-table">
-              <thead><tr><th>Дата</th><th>Чертёж</th><th>Принципал</th><th class="text-right">Сумма BOM</th><th class="text-right">Уровень</th><th class="text-right">Итого</th><th>Автор</th></tr></thead>
+              <thead><tr><th>Дата</th><th>Чертёж</th><th>Агент</th><th class="text-right">Сумма BOM</th><th class="text-right">Уровень</th><th class="text-right">Итого</th><th>Автор</th></tr></thead>
               <tbody>
                 ${journal.map(j => `
                   <tr>

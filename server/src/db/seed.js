@@ -37,14 +37,14 @@ async function seed() {
     );
     console.log('✅ Пользователь viewer создан (пароль: viewer123)');
 
-    // Создать принципала «Атланта»
+    // Базовый агент по умолчанию
     await db.query(
       `INSERT INTO principals (name, agent_commission_pct, phone, email, notes)
        VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT DO NOTHING`,
-      ['Атланта', 10.00, '+7 (999) 123-45-67', 'info@atlanta.ru', 'Основной принципал']
+      ['ИП Чекалин А.Э.', 10.00, '+7 (999) 123-45-67', 'info@atlanta.ru', 'Агент по умолчанию']
     );
-    console.log('✅ Принципал «Атланта» создан (вознаграждение 10%)');
+    console.log('✅ Агент «ИП Чекалин А.Э.» создан (вознаграждение 10%)');
 
     if (!withDemo) {
       console.log('⏭️  Демо-данные пропущены (SEED_DEMO=0): клиенты, услуги и заказы не создаются');

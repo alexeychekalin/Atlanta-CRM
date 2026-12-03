@@ -16,7 +16,7 @@ router.get('/', auth, async (req, res) => {
     const periodParams = month ? [`${month}-01`] : [];
 
     // Период по ДАТЕ ЗАКРЫТИЯ, а не по дате заказа: продажи считаются
-    // тогда, когда деньги у принципала. Иначе деньги за октябрь попадали
+    // тогда, когда деньги пришли. Иначе деньги за октябрь попадали
     // бы в октябрь, хотя пришли в ноябре.
     const closedPeriod = month
       ? `AND ${CLOSED_AT_SQL} >= $1::date AND ${CLOSED_AT_SQL} < ($1::date + INTERVAL '1 month')`

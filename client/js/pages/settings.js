@@ -1,4 +1,4 @@
-/* Settings Page — Настройки, Роли, Пользователи, Принципалы, Статусы и НДС */
+/* Settings Page — Настройки, Роли, Пользователи, Агенты, Статусы и НДС */
 const SettingsPage = {
   roles: [],
   users: [],
@@ -51,11 +51,11 @@ const SettingsPage = {
           </div>
         </div>
 
-        <!-- Принципалы -->
+        <!-- Агенты -->
         <div class="card">
           <div class="settings-card-header" onclick="SettingsPage.toggleCard(this)">
             <div style="display:flex;align-items:center;gap:10px">
-              <div class="card-title" style="margin:0">🏢 Принципалы (поставщики)</div>
+              <div class="card-title" style="margin:0">🏢 Агенты</div>
             </div>
             <div style="display:flex;align-items:center;gap:8px">
               <button class="btn btn-primary btn-sm" onclick="event.stopPropagation();SettingsPage.openPrincipalModal()">+ Добавить</button>
@@ -793,7 +793,7 @@ const SettingsPage = {
     }
   },
 
-  // =================== ПРИНЦИПАЛЫ ===================
+  // =================== АГЕНТЫ ===================
   async loadPrincipals() {
     const container = document.getElementById('principals-list');
     if (!container) return;
@@ -803,7 +803,7 @@ const SettingsPage = {
       const principals = res.data;
 
       if (principals.length === 0) {
-        container.innerHTML = Table.emptyState('Нет принципалов');
+        container.innerHTML = Table.emptyState('Нет агентов');
         return;
       }
 
@@ -813,7 +813,7 @@ const SettingsPage = {
             <thead><tr><th>Название</th><th class="text-right">Вознаграждение</th><th class="text-right">Действия</th></tr></thead>
             <tbody>
               ${principals.map(p => `
-                <tr style="cursor:pointer" onclick="SettingsPage.openPrincipalModal(${p.id})" title="Редактировать принципала">
+                <tr style="cursor:pointer" onclick="SettingsPage.openPrincipalModal(${p.id})" title="Редактировать агента">
                   <td><strong>${esc(p.name)}</strong></td>
                   <td class="text-right text-accent">${p.agent_commission_pct}%</td>
                   <td class="text-right" onclick="event.stopPropagation()">
@@ -846,7 +846,7 @@ const SettingsPage = {
 
     const isEdit = !!principal;
     Modal.open({
-      title: isEdit ? 'Редактировать принципала' : 'Новый принципал',
+      title: isEdit ? 'Редактировать агента' : 'Новый агент',
       body: `
         <form>
           <div class="form-group">
@@ -856,7 +856,7 @@ const SettingsPage = {
           <div class="form-group">
             <label>Вознаграждение агента (%)</label>
             <input type="number" class="form-control" id="principal-comm" value="${isEdit ? principal.agent_commission_pct : 10}" min="0" max="100" step="0.1">
-            <div class="form-hint">Процент, который получает агент от суммы заказа</div>
+            <div class="form-hint">Процент вознаграждения агента от суммы заказа</div>
           </div>
           <div class="form-row">
             <div class="form-group">
@@ -891,17 +891,17 @@ const SettingsPage = {
     };
 
     if (!data.name) {
-      Toast.error('Введите название принципала');
+      Toast.error('Введите название агента');
       return;
     }
 
     try {
       if (id) {
         await API.put(`/principals/${id}`, data);
-        Toast.success('Принципал обновлён');
+        Toast.success('Агент обновлён');
       } else {
         await API.post('/principals', data);
-        Toast.success('Принципал создан');
+        Toast.success('Агент создан');
       }
       Modal.close();
       this.loadPrincipals();
@@ -911,10 +911,10 @@ const SettingsPage = {
   },
 
   async deletePrincipal(id) {
-    if (!await ConfirmDialog.delete('Удалить принципала?')) return;
+    if (!await ConfirmDialog.delete('Удалить агента?')) return;
     try {
       await API.del(`/principals/${id}`);
-      Toast.success('Принципал удалён');
+      Toast.success('Агент удалён');
       this.loadPrincipals();
     } catch (err) {
       Toast.error(err.message);

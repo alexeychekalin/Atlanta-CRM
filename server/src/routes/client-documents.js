@@ -178,7 +178,7 @@ router.delete('/drawings/:drawingId', auth, async (req, res) => {
 // === Статистика клиента ===
 
 // GET /api/clients/:id/documents/stats/monthly?month=YYYY-MM
-// Сводка за месяц: заказы, суммы, выплаты агенту, разбивка по принципалам.
+// Сводка за месяц: заказы, суммы, выплаты агенту, разбивка по агентам.
 // Без параметра отдаёт месяц, где были заказы, и текущий календарный.
 router.get('/stats/monthly', auth, async (req, res) => {
   try {

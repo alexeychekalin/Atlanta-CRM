@@ -160,7 +160,7 @@ const OrdersPage = {
               <th>№ заказа</th>
               <th>Дата</th>
               <th>Клиент</th>
-              <th>Принципал</th>
+              <th>Агент</th>
               <th>Статус</th>
               <th class="text-right">Сумма</th>
               <th class="text-right">в т.ч. вознаграждение</th>
@@ -317,7 +317,7 @@ const OrdersPage = {
         </div>
       `;
 
-      // --- Контакты и участники: клиент, принципал, наше вознаграждение, автор.
+      // --- Контакты и участники: клиент, агент, наше вознаграждение, автор.
       //     Телефон и почта клиента уже приходят в заказе — на телефоне это
       //     первое, что нужно, чтобы позвонить, не уходя в карточку клиента.
       const clientLine = [
@@ -332,7 +332,7 @@ const OrdersPage = {
             ${clientLine ? `<div class="order-view__contacts">${clientLine}</div>` : ''}
           </div>
           <div class="order-view__person">
-            <span class="order-view__person-label">Принципал</span>
+            <span class="order-view__person-label">Агент</span>
             <div class="order-view__person-name">${esc(order.principal_name) || '—'}</div>
             ${commissionPct ? `<div class="order-view__note">вознаграждение ${commissionPct}% · ${money(order.commission_amount)}</div>` : ''}
           </div>
@@ -500,7 +500,7 @@ const OrdersPage = {
   /**
    * Заказ, созданный из карточки клиента: справочники на странице заказов
    * к этому моменту не загружены (пользователь туда не заходил), поэтому
-   * тянем клиентов и принципалов здесь. Ошибку показываем — молча открыть
+   * тянем клиентов и агентов здесь. Ошибку показываем — молча открыть
    * пустую форму хуже, чем честное сообщение.
    */
   async openCreateForClient(clientId) {
@@ -519,7 +519,7 @@ const OrdersPage = {
     }
   },
 
-  /** Принципал по умолчанию — ИП Чекалин А.Э.; если его нет, первый в списке. */
+  /** Агент по умолчанию — ИП Чекалин А.Э.; если его нет, первый в списке. */
   _defaultPrincipalId() {
     const want = 'чекалин';
     const found = this.principals.find(p =>
@@ -539,7 +539,7 @@ const OrdersPage = {
     const pricedItems = items.filter(item => !item.is_drawing);
     const allNoMarkup = pricedItems.length > 0 && pricedItems.every(item => item.no_level_markup === true);
 
-    // Принципал по умолчанию — ИП Чекалин А.Э. (основной по договору агента)
+    // Агент по умолчанию — ИП Чекалин А.Э. (тот, от чьего имени работаем)
     const defaultPrincipalId = isEdit ? order.principal_id : this._defaultPrincipalId();
     // Клиент: при редактировании — из заказа, при создании из карточки клиента — из options
     const defaultClientId = isEdit ? order.client_id : (options.clientId ?? '');
@@ -566,9 +566,9 @@ const OrdersPage = {
               </label>
             </div>
             <div class="form-group">
-              <label>Принципал *</label>
+              <label>Агент *</label>
               <select class="form-control" id="order-principal" required>
-                <option value="">Выберите принципала</option>
+                <option value="">Выберите агента</option>
                 ${this.principals.map(p => `<option value="${p.id}" data-comm="${p.agent_commission_pct}" ${p.id == defaultPrincipalId ? 'selected' : ''}>${esc(p.name)} (${p.agent_commission_pct}%)</option>`).join('')}
               </select>
             </div>
@@ -1374,7 +1374,7 @@ const OrdersPage = {
     const upd_path = document.getElementById('order-upd-path')?.value || '';
 
     if (!client_id || !principal_id) {
-      Toast.error('Выберите клиента и принципала');
+      Toast.error('Выберите клиента и агента');
       return;
     }
 

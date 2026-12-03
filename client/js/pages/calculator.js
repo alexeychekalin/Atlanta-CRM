@@ -107,7 +107,7 @@ const CalculatorPage = {
                 <div id="calc-client-level" style="margin-top:4px;font-size:0.78rem"></div>
               </div>
               <div class="form-group">
-                <label>Принципал</label>
+                <label>Агент</label>
                 <select class="form-control" id="calc-principal">
                   ${this.principals.map(p => `<option value="${p.id}" data-comm="${p.agent_commission_pct}">${p.name} (${p.agent_commission_pct}%)</option>`).join('')}
                 </select>

@@ -157,10 +157,10 @@ function buildMonthlyStats({ orders = [], proposals = [], drawings = [], events 
     .filter((order) => order.month === selected)
     .sort((a, b) => (a.date === b.date ? b.id - a.id : a.date < b.date ? 1 : -1));
 
-  // Разбивка по принципалам внутри выбранного месяца
+  // Разбивка по агентам внутри выбранного месяца
   const byPrincipal = new Map();
   for (const order of monthOrders) {
-    const name = order.principal || 'Без принципала';
+    const name = order.principal || 'Без агента';
     if (!byPrincipal.has(name)) {
       byPrincipal.set(name, { name, orders: 0, total: 0, commission: 0 });
     }

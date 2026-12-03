@@ -1,6 +1,6 @@
 /* Когда сделка закрыта и как считается продажа за месяц.
 
-   Деньги принципала у агента — это закрытие сделки. Закрыта, если есть дата
+   Деньги по сделке пришли — это и есть закрытие. Закрыта, если есть дата
    оплаты ИЛИ заказ отгружен. Бухгалтер не всегда говорит, пришли деньги,
    зато отгрузку агент знает всегда. Здесь фиксируем правило, чтобы дашборд,
    отчёты и карточки считали «сколько я продал» одинаково.
@@ -101,4 +101,33 @@ test('дашборд: четыре плитки под продажи агент
   for (const label of ['Продажи', 'Моё вознаграждение', 'В работе', 'Ждут закрытия']) {
     assert.match(page, new RegExp(label), `нет плитки «${label}»`);
   }
+});
+
+test('интерфейс говорит «агент», а не «принципал»', () => {
+  // Раньше поле в заказе называлось «Принципал», а по умолчанию туда
+  // подставлялся ИП Чекалин — то есть агент. Слова не совпадали с делом.
+  // Теперь подпись одна. Идентификаторы (principal_id, /api/principals)
+  // остались историческими: их не видит пользователь, а переименование
+  // сломало бы маршруты, индексы и внешние ключи.
+  const uiFiles = ['client/js/pages/orders.js', 'client/js/pages/proposals.js',
+    'client/js/pages/reports.js', 'client/js/pages/settings.js',
+    'client/js/pages/client-profile.js', 'client/js/pages/calculator.js',
+    'client/index.html'];
+
+  for (const file of uiFiles) {
+    const src = read(file);
+    assert.doesNotMatch(src, /ринципал/i, `${file}: осталось старое слово`);
+  }
+
+  // маршруты и поля БД не тронуты — иначе сломается API и миграции
+  assert.match(read('server/src/routes/orders.js'), /principal_id/);
+  assert.match(read('server/src/db/schema.sql'), /CREATE TABLE IF NOT EXISTS principals/);
+  assert.match(read('server/src/routes/principals.js'), /router\.get\('\/'/);
+});
+
+test('демо-данные: агент по умолчанию — ИП Чекалин, и он находится', () => {
+  const demo = read('server/dev/demo-seed.js');
+  assert.match(demo, /ИП Чекалин А\.Э\./);
+  // именно его ищет форма заказа по слову «чекалин»
+  assert.match(demo, /чекалин/i);
 });

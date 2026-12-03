@@ -1,4 +1,4 @@
-/* Reports Page — Отчёты для принципала */
+/* Reports Page — Отчёты для агента */
 const ReportsPage = {
   /** Выбранный месяц «2026-11». Пусто — период задан датами. */
   month: null,
@@ -42,7 +42,7 @@ const ReportsPage = {
           <input type="date" class="form-control" id="report-to" value="${today}" onchange="ReportsPage.setRange()">
         </div>
         <div class="form-group">
-          <label>Принципал</label>
+          <label>Агент</label>
           <select class="form-control" id="report-principal">
             <option value="">Все</option>
             ${principals.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}
@@ -242,10 +242,10 @@ const ReportsPage = {
           </div>
         </div>
 
-        <!-- По принципалам -->
+        <!-- По агентам -->
         <div class="report-section">
           <div class="card">
-            <div class="card-header"><div class="card-title">Отчёт по принципалам</div></div>
+            <div class="card-header"><div class="card-title">Отчёт по агентам</div></div>
             ${byPrincipal.data.length > 0 ? `
               <div class="report-list">
                 ${byPrincipal.data.map(r => `
@@ -379,7 +379,7 @@ const ReportsPage = {
                   <tr>
                     <th>№ заказа</th>
                     <th>Дата</th>
-                    <th>Принципал</th>
+                    <th>Агент</th>
                     <th>Статус</th>
                     <th class="text-right">Сумма</th>
                     <th class="text-right">Вознаграждение</th>

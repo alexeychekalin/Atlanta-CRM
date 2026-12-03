@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMP DEFAULT now()
 );
 
--- Принципалы (поставщики)
+-- Агенты: с кем у клиента договор и чья ставка вознаграждения.
+-- Имя таблицы оставлено историческим (principals) — переименование
+-- сломало бы маршруты, индексы и внешние ключи.
 CREATE TABLE IF NOT EXISTS principals (
   id SERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL,
