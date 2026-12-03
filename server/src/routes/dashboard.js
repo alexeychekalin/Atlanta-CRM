@@ -2,6 +2,7 @@ const express = require('express');
 const db = require('../db');
 const auth = require('../middleware/auth');
 const { parseMonth } = require('../services/month-param');
+const { CLOSED_SQL, CLOSED_AT_SQL } = require('../services/order-closed');
 
 const router = express.Router();
 
@@ -12,46 +13,69 @@ router.get('/', auth, async (req, res) => {
     // Месяц 'YYYY-MM' → границы включительно: с 1-го по последний день.
     // Считаем в SQL, а не в JS: сервер и база в одной зоне.
     const month = parseMonth(req.query.month);
-    const periodFilter = month ? 'AND order_date >= $1::date AND order_date < ($1::date + INTERVAL \'1 month\')' : '';
     const periodParams = month ? [`${month}-01`] : [];
 
-    // KPI: общие показатели
+    // Период по ДАТЕ ЗАКРЫТИЯ, а не по дате заказа: продажи считаются
+    // тогда, когда деньги у принципала. Иначе деньги за октябрь попадали
+    // бы в октябрь, хотя пришли в ноябре.
+    const closedPeriod = month
+      ? `AND ${CLOSED_AT_SQL} >= $1::date AND ${CLOSED_AT_SQL} < ($1::date + INTERVAL '1 month')`
+      : '';
+    // Заказы, которые ещё не закрыты: считаем по дате заказа — другого
+    // ориентира у них нет.
+    const orderPeriod = month
+      ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')"
+      : '';
+
+    // KPI: продажи (закрытые сделки) и работа в процессе.
     const kpiQuery = `
       SELECT
-        COUNT(*) as total_orders,
-        COALESCE(SUM(subtotal) FILTER (WHERE status <> 'cancelled'), 0) as total_subtotal,
-        COALESCE(SUM(commission_amount) FILTER (WHERE status <> 'cancelled'), 0) as total_commission,
-        COALESCE(SUM(total) FILTER (WHERE status <> 'cancelled'), 0) as total_amount,
-        COALESCE(SUM(vat_amount) FILTER (WHERE status <> 'cancelled'), 0) as total_vat,
-        COUNT(CASE WHEN status = 'new' THEN 1 END) as new_orders,
-        COUNT(CASE WHEN status = 'in_progress' THEN 1 END) as in_progress_orders,
-        COUNT(CASE WHEN status = 'paid' THEN 1 END) as paid_orders,
-        COUNT(CASE WHEN status = 'completed' THEN 1 END) as completed_orders,
-        COUNT(CASE WHEN status = 'cancelled' THEN 1 END) as cancelled_orders
-      FROM orders
-      WHERE 1 = 1 ${periodFilter}
+        COUNT(*) FILTER (WHERE o.status <> 'cancelled') AS total_orders,
+        COUNT(*) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}) AS closed_orders,
+        COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_amount,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_commission,
+        COALESCE(SUM(o.vat_amount) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_vat,
+        COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0)
+          AS total_amount,
+        COALESCE(SUM(o.subtotal) FILTER (WHERE o.status <> 'cancelled' ${orderPeriod}), 0) AS total_subtotal,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE o.status <> 'cancelled' ${orderPeriod}), 0) AS total_commission,
+        COALESCE(SUM(o.vat_amount) FILTER (WHERE o.status <> 'cancelled' ${orderPeriod}), 0) AS total_vat,
+        COUNT(*) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}) AS open_orders,
+        COALESCE(SUM(o.total) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_amount,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_commission,
+        COUNT(CASE WHEN o.status = 'new' THEN 1 END) as new_orders,
+        COUNT(CASE WHEN o.status = 'in_progress' THEN 1 END) as in_progress_orders,
+        COUNT(CASE WHEN o.status = 'paid' THEN 1 END) as paid_orders,
+        COUNT(CASE WHEN o.status = 'completed' THEN 1 END) as completed_orders,
+        COUNT(CASE WHEN o.status = 'cancelled' THEN 1 END) as cancelled_orders
+      FROM orders o
+      WHERE 1 = 1
     `;
 
     // Количество клиентов
     const clientsQuery = 'SELECT COUNT(*) as total_clients FROM clients';
 
-    // Заказы по месяцам (последние 12 месяцев)
+    // Продажи по месяцам — по дате закрытия. Только закрытые сделки:
+    // «в работе» в историю не попадает, иначе столбик месяца менялся бы
+    // задним числом, когда заказ закроют.
     const monthlyQuery = `
       SELECT
-        TO_CHAR(order_date, 'YYYY-MM') as month,
-        TO_CHAR(order_date, 'Mon YYYY') as month_label,
+        TO_CHAR(${CLOSED_AT_SQL}, 'YYYY-MM') as month,
+        TO_CHAR(${CLOSED_AT_SQL}, 'Mon YYYY') as month_label,
         COUNT(*) as count,
-        COALESCE(SUM(total), 0) as amount
-      FROM orders
-      WHERE status <> 'cancelled'
-        AND order_date >= NOW() - INTERVAL '12 months'
-      GROUP BY TO_CHAR(order_date, 'YYYY-MM'), TO_CHAR(order_date, 'Mon YYYY')
+        COALESCE(SUM(o.total), 0) as amount
+      FROM orders o
+      WHERE ${CLOSED_SQL}
+        AND ${CLOSED_AT_SQL} >= NOW() - INTERVAL '12 months'
+      GROUP BY TO_CHAR(${CLOSED_AT_SQL}, 'YYYY-MM'), TO_CHAR(${CLOSED_AT_SQL}, 'Mon YYYY')
       ORDER BY month
     `;
 
     // Последние 5 заказов
     const recentQuery = `
       SELECT o.id, o.order_number, o.order_date, o.status, o.total,
+             o.payment_date, o.closed_at,
+             (${CLOSED_SQL}) AS is_closed,
              c.name as client_name
       FROM orders o
       LEFT JOIN clients c ON o.client_id = c.id
@@ -60,11 +84,29 @@ router.get('/', auth, async (req, res) => {
       LIMIT 5
     `;
 
-    const [kpiResult, clientsResult, monthlyResult, recentResult] = await Promise.all([
+    // Кто не закрыт: по клиентам, а не по заказам. Ради этого списка
+    // дашборд и открывают — кому звонить и сколько ждать.
+    const unpaidQuery = `
+      SELECT c.id AS client_id, c.name AS client_name,
+             COUNT(*) AS orders_count,
+             COALESCE(SUM(o.total), 0) AS amount,
+             COALESCE(SUM(o.commission_amount), 0) AS commission,
+             MIN(o.order_date) AS oldest_order_date,
+             MAX(o.order_date) AS last_order_date
+      FROM orders o
+      LEFT JOIN clients c ON o.client_id = c.id
+      WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled'
+      ${month ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')" : ''}
+      GROUP BY c.id, c.name
+      ORDER BY amount DESC
+    `;
+
+    const [kpiResult, clientsResult, monthlyResult, recentResult, unpaidResult] = await Promise.all([
       db.query(kpiQuery, periodParams),
       db.query(clientsQuery),
       db.query(monthlyQuery),
       db.query(recentQuery, periodParams),
+      db.query(unpaidQuery, periodParams),
     ]);
 
     res.json({
@@ -74,6 +116,7 @@ router.get('/', auth, async (req, res) => {
       },
       monthly: monthlyResult.rows,
       recent_orders: recentResult.rows,
+      unpaid_clients: unpaidResult.rows,
       month,
     });
   } catch (err) {
@@ -82,9 +125,7 @@ router.get('/', auth, async (req, res) => {
   }
 });
 
-// GET /api/dashboard/clients?month=2026-11 — дашборд руководителя.
-// Месяц сужает заказы в срезе по клиенту; сами клиенты остаются в списке,
-// даже если за месяц у них заказов не было.
+// GET /api/dashboard/clients — список клиентов для вкладки «Руководитель»
 router.get('/clients', auth, async (req, res) => {
   try {
     const month = parseMonth(req.query.month);
@@ -99,9 +140,11 @@ router.get('/clients', auth, async (req, res) => {
         COUNT(o.id) AS total_orders,
         COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0) AS total_amount,
         COALESCE(SUM(o.commission_amount) FILTER (WHERE o.status <> 'cancelled'), 0) AS total_commission,
+        COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL}), 0) AS closed_amount,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE ${CLOSED_SQL}), 0) AS closed_commission,
+        COUNT(*) FILTER (WHERE ${CLOSED_SQL}) AS closed_orders,
         COUNT(CASE WHEN o.status = 'new' THEN 1 END) AS new_orders,
         COUNT(CASE WHEN o.status = 'in_progress' THEN 1 END) AS in_progress_orders,
-        COUNT(CASE WHEN o.status = 'paid' THEN 1 END) AS paid_orders,
         COUNT(CASE WHEN o.status = 'completed' THEN 1 END) AS completed_orders,
         MAX(o.order_date) AS last_order_date
       FROM clients c

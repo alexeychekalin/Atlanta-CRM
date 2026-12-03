@@ -4,6 +4,7 @@ const auth = require('../middleware/auth');
 const { calculateItems, getVatSettings, calculateVat } = require('../services/pricing');
 const { normalizeUploadPath } = require('../utils/files');
 const orderNumberOf = require('../services/order-number').orderNumber;
+const { closedAtForSave } = require('../services/order-closed');
 
 const router = express.Router();
 
@@ -231,16 +232,19 @@ router.post('/', auth, async (req, res) => {
       return res.status(409).json({ error: invoiceConflict(owner).message });
     }
 
+    // Дата закрытия: есть оплата или заказ сразу отгружен — сделка закрыта
+    const closedAt = closedAtForSave({ status: status || 'new', payment_date });
+
     const orderResult = await client.query(
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct, commission_amount, total,
-       level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, invoice_date, payment_date, tracking_number,
+       level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, invoice_date, payment_date, closed_at, tracking_number,
        invoice_spec_path, invoice_spec_name,
        upd_path, upd_number, upd_date, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING *`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25) RETURNING *`,
       [orderNumber, client_id, principal_id, orderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total, calculation.level.markupPct,
        vat.rate, vat.amount, comment || null, invoice_path || null, invoice_number || null,
-       invDate, payment_date || null, tracking_number || null,
+       invDate, payment_date || null, closedAt, tracking_number || null,
        invoice_spec_path, invoice_spec_name,
        upd_path || null, upd_number || null, upd_date || null, req.user.id]
     );
@@ -322,9 +326,18 @@ router.put('/:id', auth, async (req, res) => {
       : (invoice_spec_path === null ? null : undefined);
 
     if (status && !items) {
+      // Быстрая смена статуса: перевод в «Отгружен» закрывает сделку,
+      // возврат в работу — переоткрывает. Дата закрытия ставится один раз.
+      const cur = await pgClient.query(
+        'SELECT status, payment_date, closed_at FROM orders WHERE id = $1',
+        [req.params.id]
+      );
+      const nextClosedAt = cur.rows.length
+        ? closedAtForSave({ status, payment_date: cur.rows[0].payment_date, closed_at: cur.rows[0].closed_at })
+        : null;
       const result = await pgClient.query(
-        `UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2 RETURNING *`,
-        [status, req.params.id]
+        `UPDATE orders SET status = $1, closed_at = $3, updated_at = NOW() WHERE id = $2 RETURNING *`,
+        [status, req.params.id, nextClosedAt]
       );
       if (result.rows.length === 0) {
         await pgClient.query('ROLLBACK');
@@ -341,7 +354,7 @@ router.put('/:id', auth, async (req, res) => {
 
     const existing = await pgClient.query(
       `SELECT id, invoice_path, invoice_spec_path, invoice_spec_name, upd_path,
-              order_date, invoice_number, invoice_date
+              order_date, invoice_number, invoice_date, status, payment_date, closed_at
          FROM orders WHERE id = $1`,
       [req.params.id]
     );
@@ -383,6 +396,14 @@ router.put('/:id', auth, async (req, res) => {
       ? existing.rows[0].invoice_spec_name
       : invoice_spec_name;
 
+    // Дата закрытия: ставится один раз. Если сделка уже была закрыта,
+    // правка заказа её не двигает — иначе она «переезжала» бы в другой месяц.
+    const nextClosedAt = closedAtForSave({
+      status: status || existing.rows[0].status,
+      payment_date,
+      closed_at: existing.rows[0].closed_at,
+    });
+
     // Номер заказа следует за счётом: поменяли счёт — поменялся и номер.
     // Дата счёта: присланная, иначе прежняя, иначе дата заказа.
     const nextOrderDate = order_date || existing.rows[0].order_date;
@@ -416,16 +437,16 @@ router.put('/:id', auth, async (req, res) => {
        invoice_path = $13, invoice_number = $14, invoice_date = $15, payment_date = $16, tracking_number = $17,
        invoice_spec_path = $18, invoice_spec_name = $19,
        upd_path = $20, upd_number = $21, upd_date = $22,
-       order_number = $23,
+       order_number = $23, closed_at = $24,
        updated_at = NOW()
-       WHERE id = $24 RETURNING *`,
+       WHERE id = $25 RETURNING *`,
       [client_id, principal_id, nextOrderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total,
        calculation.level.markupPct, vat.rate, vat.amount, comment || null,
        nextInvoicePath, nextInvoiceNumber, nextInvoiceDate, payment_date || null, tracking_number || null,
        nextSpecPath, nextSpecName,
        nextUpdPath, upd_number || null, upd_date || null,
-       nextOrderNumber,
+       nextOrderNumber, nextClosedAt,
        req.params.id]
     );
 
@@ -579,7 +600,8 @@ router.patch('/:id/invoice', auth, async (req, res) => {
     }
 
     const existing = await db.query(
-      'SELECT order_date, invoice_number, invoice_date FROM orders WHERE id = $1',
+      `SELECT order_date, invoice_number, invoice_date, status, payment_date, closed_at
+         FROM orders WHERE id = $1`,
       [req.params.id]
     );
     if (existing.rows.length === 0) return res.status(404).json({ error: 'Заказ не найден' });
@@ -596,6 +618,15 @@ router.patch('/:id/invoice', auth, async (req, res) => {
       return res.status(409).json({ error: invoiceConflict(owner).message });
     }
 
+    // Дата оплаты — это закрытие сделки. Заполнили впервые — ставим дату
+    // закрытия; стёрли и статус не «Отгружен» — сделка снова открыта.
+    const nextPaymentDate = payment_date || existing.rows[0].payment_date;
+    const nextClosedAt = closedAtForSave({
+      status: existing.rows[0].status,
+      payment_date: nextPaymentDate,
+      closed_at: existing.rows[0].closed_at,
+    });
+
     const result = await db.query(
       `UPDATE orders SET
        invoice_path = COALESCE($1, invoice_path),
@@ -604,11 +635,12 @@ router.patch('/:id/invoice', auth, async (req, res) => {
        payment_date = COALESCE($4, payment_date),
        tracking_number = COALESCE($5, tracking_number),
        order_number = $6,
+       closed_at = $7,
        updated_at = NOW()
-       WHERE id = $7 RETURNING *`,
+       WHERE id = $8 RETURNING *`,
       [invoice_path || null, invoice_number || null, invoice_date || null,
        payment_date || null, tracking_number || null,
-       nextOrderNumber, req.params.id]
+       nextOrderNumber, nextClosedAt, req.params.id]
     );
     res.json(result.rows[0]);
   } catch (err) {

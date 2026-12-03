@@ -167,7 +167,7 @@ test('карточка заказа: разбивка суммы без расч
   assert.match(modal.body, /Сумма позиций/);
   assert.match(modal.body, /НДС 20%/);
   assert.match(modal.body, /2000\.00 ₽/, 'сумма НДС');
-  assert.match(modal.body, /Комиссия агента \(5%\)/);
+  assert.match(modal.body, /Вознаграждение агента \(5%\)/);
   assert.match(modal.body, /600\.00 ₽/, 'сумма комиссии');
 });
 
@@ -469,7 +469,7 @@ test('карточка КП: деньги и статус перехода в з
   assert.match(modal.body, /Сумма позиций/);
   assert.match(modal.body, /НДС 22%/, 'ставка НДС с базы — числом');
   assert.match(modal.body, /3696\.00 ₽/);
-  assert.match(modal.body, /комиссия 8%/, 'ставка принципала — числом');
+  assert.match(modal.body, /вознаграждение 8%/, 'ставка вознаграждения — числом');
   assert.match(modal.footer, /В заказ/, 'КП ещё не в заказе — предлагаем перевести');
 
   // КП уже переведено — предлагаем перейти к заказу, а не переводить снова

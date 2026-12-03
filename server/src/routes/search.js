@@ -47,7 +47,7 @@ router.get('/', auth, async (req, res) => {
        LEFT JOIN clients c ON o.client_id = c.id
        WHERE o.order_number ILIKE $1 OR o.comment ILIKE $1 OR c.name ILIKE $1
        LIMIT 5`, [searchTerm]) : { rows: [] };
-    const statusLabels = { new: 'Новый', in_progress: 'В работе', paid: 'Оплачен', completed: 'Выполнен', cancelled: 'Отменён' };
+    const statusLabels = { new: 'Новый', in_progress: 'В работе', paid: 'Оплачен', completed: 'Отгружен', cancelled: 'Отменён' };
     orders.rows.forEach(r => results.push({
       type: 'order',
       icon: '📋',

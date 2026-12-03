@@ -73,7 +73,7 @@ const OrdersPage = {
             <option value="new" ${this.filters.status === 'new' ? 'selected' : ''}>Новый</option>
             <option value="in_progress" ${this.filters.status === 'in_progress' ? 'selected' : ''}>В работе</option>
             <option value="paid" ${this.filters.status === 'paid' ? 'selected' : ''}>Оплачен</option>
-            <option value="completed" ${this.filters.status === 'completed' ? 'selected' : ''}>Выполнен</option>
+            <option value="completed" ${this.filters.status === 'completed' ? 'selected' : ''}>Отгружен</option>
             <option value="cancelled" ${this.filters.status === 'cancelled' ? 'selected' : ''}>Отменён</option>
           </select>
           <select class="filter-select" id="orders-client-filter">
@@ -163,7 +163,7 @@ const OrdersPage = {
               <th>Принципал</th>
               <th>Статус</th>
               <th class="text-right">Сумма</th>
-              <th class="text-right">в т.ч. комиссия</th>
+              <th class="text-right">в т.ч. вознаграждение</th>
               <th class="text-right">Действия</th>
             </tr>
           </thead>
@@ -233,7 +233,7 @@ const OrdersPage = {
                 <th>Дата</th>
                 <th>Статус</th>
                 <th class="text-right">Сумма</th>
-                <th class="text-right">в т.ч. комиссия</th>
+                <th class="text-right">в т.ч. вознаграждение</th>
                 <th class="text-right">Действия</th>
               </tr>
             </thead>
@@ -317,7 +317,7 @@ const OrdersPage = {
         </div>
       `;
 
-      // --- Контакты и участники: клиент, принципал, комиссия, автор.
+      // --- Контакты и участники: клиент, принципал, наше вознаграждение, автор.
       //     Телефон и почта клиента уже приходят в заказе — на телефоне это
       //     первое, что нужно, чтобы позвонить, не уходя в карточку клиента.
       const clientLine = [
@@ -334,7 +334,7 @@ const OrdersPage = {
           <div class="order-view__person">
             <span class="order-view__person-label">Принципал</span>
             <div class="order-view__person-name">${esc(order.principal_name) || '—'}</div>
-            ${commissionPct ? `<div class="order-view__note">комиссия ${commissionPct}% · ${money(order.commission_amount)}</div>` : ''}
+            ${commissionPct ? `<div class="order-view__note">вознаграждение ${commissionPct}% · ${money(order.commission_amount)}</div>` : ''}
           </div>
         </div>
       `;
@@ -346,7 +346,7 @@ const OrdersPage = {
           ${order.subtotal != null ? `<div class="order-view__money-row"><span>Сумма позиций</span><span>${money(order.subtotal)}</span></div>` : ''}
           ${vatRate ? `<div class="order-view__money-row"><span>в т.ч. НДС ${vatRate}%</span><span>${money(order.vat_amount)}</span></div>` : ''}
           <div class="order-view__money-row order-view__money-row--sum"><span>Итого</span><span>${money(order.total)}</span></div>
-          ${commissionPct ? `<div class="order-view__money-row"><span>Комиссия агента (${commissionPct}%)</span><span>${money(order.commission_amount)}</span></div>` : ''}
+          ${commissionPct ? `<div class="order-view__money-row"><span>Вознаграждение агента (${commissionPct}%)</span><span>${money(order.commission_amount)}</span></div>` : ''}
           ${Number(order.level_markup_pct) ? `<div class="order-view__money-row"><span>Наценка уровня клиента</span><span>${Number(order.level_markup_pct)}%</span></div>` : ''}
         </div>
       `;
@@ -584,7 +584,7 @@ const OrdersPage = {
                 <option value="new" ${isEdit && order.status === 'new' ? 'selected' : ''}>Новый</option>
                 <option value="in_progress" ${isEdit && order.status === 'in_progress' ? 'selected' : ''}>В работе</option>
                 <option value="paid" ${isEdit && order.status === 'paid' ? 'selected' : ''}>Оплачен</option>
-                <option value="completed" ${isEdit && order.status === 'completed' ? 'selected' : ''}>Выполнен</option>
+                <option value="completed" ${isEdit && order.status === 'completed' ? 'selected' : ''}>Отгружен</option>
                 <option value="cancelled" ${isEdit && order.status === 'cancelled' ? 'selected' : ''}>Отменён</option>
               </select>
             </div>
@@ -1328,7 +1328,7 @@ const OrdersPage = {
         <div style="font-size:1.1rem;">Итого: <strong style="color:var(--accent-teal)">${Table.formatMoney(total)}</strong></div>
         ${levelHint}
         <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px">Базовая сумма: ${Table.formatMoneyRaw(subtotalBase)}</div>
-        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px">в т.ч. комиссия агента (${commPct}%): ${Table.formatMoney(commission)}</div>
+        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px">в т.ч. вознаграждение агента (${commPct}%): ${Table.formatMoney(commission)}</div>
       `;
     }
   },

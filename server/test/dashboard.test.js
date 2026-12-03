@@ -135,6 +135,51 @@ test('дашборд: последние заказы — таблица и ка
   assert.match(markup, /60000\.00/);
 });
 
+test('дашборд: «Общий» показывает продажи за месяц и кто не закрыт', async () => {
+  const response = {
+    kpi: {
+      total_orders: 12, closed_orders: 7, closed_amount: '121628.00',
+      closed_commission: '13239.00', closed_vat: '0',
+      open_orders: 4, open_amount: '57426.00', open_commission: '5855.00',
+      new_orders: 2, in_progress_orders: 2, paid_orders: 0,
+      completed_orders: 1, cancelled_orders: 1, total_clients: 6,
+    },
+    monthly: [{ month: '2026-10', month_label: 'Oct 2026', count: 1, amount: '13308.00' }],
+    recent_orders: [
+      { id: 1, order_number: 'СЧ-2026-171 от 16.10.2026', order_date: '2026-10-16',
+        status: 'completed', total: '13308.00', is_closed: true, client_name: 'ООО «АгроТрак»' },
+    ],
+    unpaid_clients: [
+      { client_id: 3, client_name: 'ООО «ТрансПрицеп»', orders_count: '2',
+        amount: '35814.00', commission: '3600.00', oldest_order_date: '2026-08-28' },
+    ],
+    month: null,
+  };
+
+  const { page } = loadDashboard(response);
+  await page.renderGeneral();
+  const markup = page._fakeContainer.innerHTML;
+
+  // четыре плитки под модель «агент продаёт, принципал смотрит»
+  for (const label of ['Продажи', 'Моё вознаграждение', 'В работе', 'Ждут закрытия']) {
+    assert.ok(markup.includes(label), `нет плитки «${label}»`);
+  }
+  // продажи — закрытые сделки, а не все заказы подряд
+  assert.match(markup, /121628\.00/);
+  assert.match(markup, /13239\.00/);
+  // работа в процессе — отдельной плиткой, не в сумме продаж
+  assert.match(markup, /57426\.00/);
+
+  // кто не закрыт: по клиентам, с суммой и датой старейшей сделки
+  assert.match(markup, /Ждут закрытия/);
+  assert.match(markup, /ООО «ТрансПрицеп»/);
+  assert.match(markup, /35814\.00/);
+  assert.match(markup, /2026-08-28/);
+
+  // в последних заказах видно, что сделка закрыта
+  assert.match(markup, /закрыта/);
+});
+
 test('дашборд: руководитель — месяц в запросе и карточки клиентов', async () => {
   const clientsResponse = {
     clients: [

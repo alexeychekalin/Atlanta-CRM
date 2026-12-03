@@ -158,7 +158,7 @@ const ClientProfilePage = {
           <div class="profile-strip">
             <span class="profile-strip__item"><b>${ordersCount}</b> ${this.plural(ordersCount, 'заказ', 'заказа', 'заказов')}</span>
             <span class="profile-strip__item"><b>${Table.formatMoney(stats.total_amount || 0)}</b> общая сумма</span>
-            <span class="profile-strip__item"><b>${Table.formatMoney(stats.total_commission || 0)}</b> комиссия</span>
+            <span class="profile-strip__item"><b>${Table.formatMoney(stats.total_commission || 0)}</b> вознаграждение</span>
             <span class="profile-strip__item"><b>${drawingsCount}</b> ${this.plural(drawingsCount, 'чертёж', 'чертежа', 'чертежей')}</span>
             <span class="profile-strip__item"><b>${eventsCount}</b> ${this.plural(eventsCount, 'событие', 'события', 'событий')}</span>
             <button type="button" class="profile-strip__stats" onclick="ClientProfilePage.openMonthStats()"
@@ -428,7 +428,7 @@ const ClientProfilePage = {
           statusBits.length ? statusBits.join(' · ') : 'Заказов за месяц нет')}
         ${card(money(s.total), 'Сумма заказов', s.vat ? `в т.ч. НДС ${money(s.vat)}` : 'Без НДС')}
         ${card(money(s.commission), 'Выплаты агенту',
-          s.total > 0 ? `${Number(s.commission_pct || 0).toFixed(1)}% от суммы` : 'Комиссия принципала')}
+          s.total > 0 ? `${Number(s.commission_pct || 0).toFixed(1)}% от суммы` : 'Вознаграждение агента')}
         ${card(money(s.avg), 'Средний чек', orders.length ? 'На один заказ' : '—')}
       </div>
 
@@ -634,7 +634,7 @@ const ClientProfilePage = {
       container.innerHTML = `
         <div class="table-wrapper">
           <table class="data-table">
-            <thead><tr><th>Номер</th><th>Дата</th><th>Статус</th><th class="text-right">Сумма</th><th class="text-right">в т.ч. комиссия</th></tr></thead>
+            <thead><tr><th>Номер</th><th>Дата</th><th>Статус</th><th class="text-right">Сумма</th><th class="text-right">в т.ч. вознаграждение</th></tr></thead>
             <tbody>
               ${orders.map(o => `
                 <tr style="cursor:pointer" onclick="ClientProfilePage.viewOrder(${o.id})" title="Нажмите для просмотра">

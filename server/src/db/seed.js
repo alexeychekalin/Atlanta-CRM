@@ -44,7 +44,7 @@ async function seed() {
        ON CONFLICT DO NOTHING`,
       ['Атланта', 10.00, '+7 (999) 123-45-67', 'info@atlanta.ru', 'Основной принципал']
     );
-    console.log('✅ Принципал «Атланта» создан (комиссия 10%)');
+    console.log('✅ Принципал «Атланта» создан (вознаграждение 10%)');
 
     if (!withDemo) {
       console.log('⏭️  Демо-данные пропущены (SEED_DEMO=0): клиенты, услуги и заказы не создаются');
@@ -99,7 +99,7 @@ async function seed() {
       for (const o of orderData) {
         const subtotal = o.items.reduce((sum, item) => sum + item.price * item.qty, 0);
         const commPct = 10;
-        // Комиссия уже заложена в цену — выделяем из суммы, итого = сумма
+        // Вознаграждение уже заложено в цену — выделяем из суммы, итого = сумма
         const commAmount = subtotal * commPct / 100;
         const total = subtotal;
 

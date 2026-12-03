@@ -93,9 +93,16 @@ const DashboardPage = {
     try {
       const data = await API.get('/dashboard' + this._query());
       const kpi = data.kpi;
-      const active = parseInt(kpi.new_orders) + parseInt(kpi.in_progress_orders);
-      const live = parseInt(kpi.total_orders) - parseInt(kpi.cancelled_orders);
-      const cancelledShare = SummaryTiles.cancelledShare(kpi.cancelled_orders, kpi.total_orders);
+      // Продажи — только закрытые сделки: есть дата оплаты или заказ отгружен.
+      // Работа в процессе показывается отдельной плиткой, а не подмешивается
+      // в сумму: иначе «сколько я продал» завышено на всё, что ещё в работе.
+      const closedCount = parseInt(kpi.closed_orders) || 0;
+      const closedAmount = Number(kpi.closed_amount) || 0;
+      const closedCommission = Number(kpi.closed_commission) || 0;
+      const openCount = parseInt(kpi.open_orders) || 0;
+      const openAmount = Number(kpi.open_amount) || 0;
+      const activeClients = (data.unpaid_clients || []).length;
+      const paidDeals = closedCount;
 
       container.innerHTML = `
         <div class="report-period">${this._periodCaption()}</div>
@@ -105,38 +112,38 @@ const DashboardPage = {
              начисляется сверху и показан полосой ниже. -->
         <div class="summary-tiles">
           ${SummaryTiles.tile({
-            label: 'Заказов',
-            value: kpi.total_orders,
-            sub: `активных: ${active}`,
-            tone: 'blue',
-          })}
-          ${SummaryTiles.tile({
-            label: 'Сумма без НДС',
-            value: Table.formatMoneyRaw(kpi.total_amount),
-            sub: `средний чек ${SummaryTiles.average(kpi.total_amount, live)}`,
+            label: 'Продажи',
+            value: SummaryTiles.money(closedAmount),
+            sub: `${closedCount} ${this._plural(closedCount, 'сделка', 'сделки', 'сделок')}`,
             tone: 'green',
           })}
           ${SummaryTiles.tile({
-            label: 'Комиссия',
-            value: Table.formatMoneyRaw(kpi.total_commission),
-            sub: Number(kpi.total_subtotal) > 0
-              ? `${SummaryTiles.percent(Number(kpi.total_commission) / Number(kpi.total_subtotal) * 100)} от суммы`
-              : 'нет заказов',
+            label: 'Моё вознаграждение',
+            value: SummaryTiles.money(closedCommission),
+            sub: closedAmount > 0
+              ? `${SummaryTiles.percent(closedCommission / closedAmount * 100)} от продаж`
+              : 'нет закрытых сделок',
             tone: 'violet',
           })}
           ${SummaryTiles.tile({
-            label: 'Клиенты',
-            value: kpi.total_clients,
-            sub: Number(kpi.cancelled_orders)
-              ? `отмен: ${kpi.cancelled_orders} (${cancelledShare})`
-              : 'всего в базе',
-            tone: 'amber',
+            label: 'В работе',
+            value: SummaryTiles.money(openAmount),
+            sub: `${openCount} ${this._plural(openCount, 'сделка', 'сделки', 'сделок')} · ещё ${SummaryTiles.money(Number(kpi.open_commission) || 0)}`,
+            tone: 'blue',
+          })}
+          ${SummaryTiles.tile({
+            label: 'Ждут закрытия',
+            value: activeClients,
+            sub: activeClients
+              ? `${this._plural(activeClients, 'клиент', 'клиента', 'клиентов')} с долгом`
+              : 'все закрыты',
+            tone: activeClients ? 'amber' : '',
           })}
         </div>
         ${SummaryTiles.vatStrip({
-          net: kpi.total_subtotal,
-          vat: kpi.total_vat,
-          gross: Number(kpi.total_subtotal) + Number(kpi.total_vat),
+          net: closedAmount,
+          vat: Number(kpi.closed_vat) || 0,
+          gross: closedAmount + (Number(kpi.closed_vat) || 0),
           rate: Table.getVATSettings().rate,
         })}
 
@@ -168,6 +175,56 @@ const DashboardPage = {
             ? this._renderRecentOrders(data.recent_orders)
             : Table.emptyState('Нет заказов')}
         </div>
+
+        <!-- Кто ещё не закрыт: по клиентам, а не по заказам. Вопрос, ради
+             которого дашборд открывают — кому звонить и сколько ждать. -->
+        ${(data.unpaid_clients || []).length > 0 ? `
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title">Ждут закрытия</div>
+              ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
+            </div>
+            <div class="table-wrapper dash-desktop-only">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Клиент</th>
+                    <th class="text-center">Сделок</th>
+                    <th>Старейшая</th>
+                    <th class="text-right">Сумма</th>
+                    <th class="text-right">Вознаграждение</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${data.unpaid_clients.map(u => `
+                    <tr style="cursor:pointer" onclick="App.navigateTo('client-profile', ${u.client_id})" title="Открыть карточку клиента">
+                      <td><strong>${esc(u.client_name) || '—'}</strong></td>
+                      <td class="text-center">${u.orders_count}</td>
+                      <td style="font-size:0.85rem;color:var(--text-secondary)">${u.oldest_order_date ? Table.formatDate(u.oldest_order_date) : '—'}</td>
+                      <td class="text-right" style="font-weight:600">${Table.formatMoney(u.amount)}</td>
+                      <td class="text-right" style="color:var(--text-secondary)">${Table.formatMoney(u.commission)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+            <div class="report-list dash-mobile-only">
+              ${data.unpaid_clients.map(u => `
+                <div class="report-row is-clickable" onclick="App.navigateTo('client-profile', ${u.client_id})">
+                  <div class="report-row__top">
+                    <span class="report-row__name">${esc(u.client_name) || '—'}</span>
+                    <span class="report-row__sum">${Table.formatMoney(u.amount)}</span>
+                  </div>
+                  <div class="report-row__calc">
+                    <span>${u.orders_count} ${this._plural(u.orders_count, 'сделка', 'сделки', 'сделок')}</span>
+                    ${u.oldest_order_date ? `<span class="report-row__sep">·</span><span>с ${Table.formatDate(u.oldest_order_date)}</span>` : ''}
+                    <span class="report-row__sep">·</span><span>вознаграждение ${Table.formatMoney(u.commission)}</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
       `;
 
       // Рисуем графики
@@ -182,7 +239,7 @@ const DashboardPage = {
         { key: 'new', label: 'Новые', value: parseInt(kpi.new_orders) },
         { key: 'in_progress', label: 'В работе', value: parseInt(kpi.in_progress_orders) },
         { key: 'paid', label: 'Оплачены', value: parseInt(kpi.paid_orders) },
-        { key: 'completed', label: 'Выполнены', value: parseInt(kpi.completed_orders) },
+        { key: 'completed', label: 'Отгружены', value: parseInt(kpi.completed_orders) },
         { key: 'cancelled', label: 'Отменены', value: parseInt(kpi.cancelled_orders) },
       ].filter(d => d.value > 0);
 
@@ -208,6 +265,7 @@ const DashboardPage = {
               <th>Дата</th>
               <th>Клиент</th>
               <th>Статус</th>
+              <th>Закрыта</th>
               <th class="text-right">Сумма</th>
             </tr>
           </thead>
@@ -218,6 +276,7 @@ const DashboardPage = {
                 <td>${Table.formatDate(o.order_date)}</td>
                 <td>${esc(o.client_name) || '—'}</td>
                 <td>${Table.statusBadge(o.status)}</td>
+                <td style="font-size:0.85rem;color:${o.is_closed ? 'var(--accent-teal)' : 'var(--text-muted)'}">${o.is_closed ? 'да' : '—'}</td>
                 <td class="text-right">${Table.formatMoney(o.total)}</td>
               </tr>
             `).join('')}
@@ -235,6 +294,7 @@ const DashboardPage = {
             <div class="report-row__calc">
               ${Table.statusBadge(o.status)}
               <span>${Table.formatDate(o.order_date)}</span>
+              ${o.is_closed ? '<span class="report-row__tag">закрыта</span>' : ''}
             </div>
           </div>
         `).join('')}
@@ -260,10 +320,10 @@ const DashboardPage = {
       container.innerHTML = `
         <div class="report-period">${this._periodCaption()}</div>
 
-        <!-- Те же плитки, что на «Общем»: Оборот и Комиссия больше не
+        <!-- Те же плитки, что на «Общем»: Оборот и Вознаграждение больше не
              повторяют друг друга формулировкой «Сумма заказов»/«Итого»,
              вместо них — то, чего на экране не было: активные клиенты
-             и доля комиссии. -->
+             и доля вознаграждения. -->
         <div class="summary-tiles">
           ${SummaryTiles.tile({
             label: 'Клиентов',
@@ -284,7 +344,7 @@ const DashboardPage = {
             tone: 'green',
           })}
           ${SummaryTiles.tile({
-            label: 'Комиссия',
+            label: 'Вознаграждение',
             value: Table.formatMoneyRaw(totalCommission),
             sub: totalAmount > 0
               ? `${SummaryTiles.percent(totalCommission / totalAmount * 100)} от оборота`
@@ -365,7 +425,7 @@ const DashboardPage = {
               <th>Статус</th>
               <th class="text-center">Заказов</th>
               <th class="text-right">Сумма</th>
-              <th class="text-right">Комиссия</th>
+              <th class="text-right">Вознаграждение</th>
               <th>Посл. заказ</th>
               <th class="text-right" style="width:30px"></th>
             </tr>
@@ -412,7 +472,7 @@ const DashboardPage = {
                 ${activeOrders > 0 ? `<span class="report-row__tag">${activeOrders} в работе</span>` : ''}
               </div>
               <div class="report-row__calc">
-                <span>комиссия ${Table.formatMoney(c.total_commission)}</span>
+                <span>вознаграждение ${Table.formatMoney(c.total_commission)}</span>
                 ${c.last_order_date ? `<span class="report-row__sep">·</span><span>посл. ${Table.formatDate(c.last_order_date)}</span>` : ''}
                 ${c.phone ? `<span class="report-row__sep">·</span><span>${esc(c.phone)}</span>` : ''}
               </div>

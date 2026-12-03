@@ -183,7 +183,7 @@ const ReportsPage = {
             tone: 'green',
           })}
           ${SummaryTiles.tile({
-            label: 'Комиссия агента',
+            label: 'Вознаграждение агента',
             value: money(s.total_commission),
             sub: commShare,
             tone: 'violet',
@@ -211,7 +211,7 @@ const ReportsPage = {
           <span class="badge badge-new">Новые: ${s.new_count}</span>
           <span class="badge badge-in_progress">В работе: ${s.in_progress_count}</span>
           <span class="badge badge-paid">Оплачены: ${s.paid_count}</span>
-          <span class="badge badge-completed">Выполнены: ${s.completed_count}</span>
+          <span class="badge badge-completed">Отгружены: ${s.completed_count}</span>
           <span class="badge badge-cancelled">Отменены: ${s.cancelled_count}</span>
         </div>
 
@@ -233,7 +233,7 @@ const ReportsPage = {
                       <span class="report-row__sep">·</span>
                       <span>сумма ${money(r.total_subtotal)}</span>
                       <span class="report-row__sep">·</span>
-                      <span>комиссия ${money(r.total_commission)}</span>
+                      <span>вознаграждение ${money(r.total_commission)}</span>
                     </div>
                   </div>
                 `).join('')}
@@ -259,7 +259,7 @@ const ReportsPage = {
                       <span class="report-row__sep">·</span>
                       <span>сумма ${money(r.total_subtotal)}</span>
                       <span class="report-row__sep">·</span>
-                      <span>комиссия ${money(r.total_commission)}</span>
+                      <span>вознаграждение ${money(r.total_commission)}</span>
                     </div>
                   </div>
                 `).join('')}
@@ -291,7 +291,7 @@ const ReportsPage = {
                       <span class="report-row__sep">·</span>
                       <span>сумма ${money(o.subtotal)}</span>
                       <span class="report-row__sep">·</span>
-                      <span>комиссия ${money(o.commission_amount)}</span>
+                      <span>вознаграждение ${money(o.commission_amount)}</span>
                     </div>
                   </div>
                 `).join('')}
@@ -354,11 +354,11 @@ const ReportsPage = {
               <div class="kpi-value" style="font-size:1.2rem">${orders.length}</div>
             </div>
             <div class="kpi-card" style="padding:12px">
-              <div class="kpi-label">Без комиссии</div>
+              <div class="kpi-label">Сумма без НДС</div>
               <div class="kpi-value" style="font-size:1.2rem">${Table.formatMoney(totalSubtotal)}</div>
             </div>
             <div class="kpi-card" style="padding:12px">
-              <div class="kpi-label">Комиссия</div>
+              <div class="kpi-label">Вознаграждение</div>
               <div class="kpi-value" style="font-size:1.2rem">${Table.formatMoney(totalCommission)}</div>
             </div>
             <div class="kpi-card" style="padding:12px">
@@ -382,7 +382,7 @@ const ReportsPage = {
                     <th>Принципал</th>
                     <th>Статус</th>
                     <th class="text-right">Сумма</th>
-                    <th class="text-right">Комиссия</th>
+                    <th class="text-right">Вознаграждение</th>
                     <th class="text-right">Итого</th>
                     <th class="text-right"></th>
                   </tr>

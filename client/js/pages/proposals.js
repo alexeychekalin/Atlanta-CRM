@@ -205,7 +205,7 @@ const ProposalsPage = {
           <div class="order-view__person">
             <span class="order-view__person-label">Принципал</span>
             <div class="order-view__person-name">${esc(p.principal_name) || '—'}</div>
-            ${commissionPct ? `<div class="order-view__note">комиссия ${commissionPct}%</div>` : ''}
+            ${commissionPct ? `<div class="order-view__note">вознаграждение ${commissionPct}%</div>` : ''}
           </div>
         </div>
       `;

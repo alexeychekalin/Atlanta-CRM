@@ -272,7 +272,7 @@ router.get('/export/excel', auth, hasPermission('reports', 'export'), async (req
     periodCell.alignment = { horizontal: 'center' };
 
     // Заголовки столбцов
-    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма без комиссии', '% комиссии', 'Комиссия', 'Итого'];
+    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма без вознаграждения', '% вознаграждения', 'Вознаграждение', 'Итого'];
     const headerRow = sheet.addRow(headers);
     headerRow.eachCell((cell) => {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -286,7 +286,7 @@ router.get('/export/excel', auth, hasPermission('reports', 'export'), async (req
 
     const statusMap = {
       'new': 'Новый', 'in_progress': 'В работе', 'paid': 'Оплачен',
-      'completed': 'Выполнен', 'cancelled': 'Отменён',
+      'completed': 'Отгружен', 'cancelled': 'Отменён',
     };
 
     // Данные
@@ -382,7 +382,7 @@ router.get('/export/pdf', auth, hasPermission('reports', 'export'), async (req, 
 
     const statusMap = {
       'new': 'Новый', 'in_progress': 'В работе', 'paid': 'Оплачен',
-      'completed': 'Выполнен', 'cancelled': 'Отменён',
+      'completed': 'Отгружен', 'cancelled': 'Отменён',
     };
 
     const fontPath = path.join(__dirname, '../../assets/fonts');
@@ -410,7 +410,7 @@ router.get('/export/pdf', auth, hasPermission('reports', 'export'), async (req, 
     // Таблица
     const tableTop = doc.y;
     const colWidths = [70, 65, 140, 100, 70, 85, 55, 75, 80];
-    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма', '%', 'Комиссия', 'Итого'];
+    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма', '%', 'Вознаграждение', 'Итого'];
     const rowHeight = 20;
 
     // Заголовок таблицы
@@ -465,7 +465,7 @@ router.get('/export/pdf', auth, hasPermission('reports', 'export'), async (req, 
     doc.font('Roboto-Bold').fontSize(10).fillColor('#000000');
     doc.text(`Всего заказов: ${result.rows.length}`, 40, y);
     doc.font('Roboto').text(`Сумма без комиссии: ${totalSubtotal.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 15);
-    doc.text(`Комиссия агента: ${totalCommission.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 30);
+    doc.text(`Вознаграждение агента: ${totalCommission.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 30);
     doc.font('Roboto-Bold').text(`Итого: ${totalAmount.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 45);
 
     // Дата формирования

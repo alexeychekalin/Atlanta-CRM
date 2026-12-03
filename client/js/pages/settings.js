@@ -810,7 +810,7 @@ const SettingsPage = {
       container.innerHTML = `
         <div class="table-wrapper">
           <table class="data-table">
-            <thead><tr><th>Название</th><th class="text-right">Комиссия</th><th class="text-right">Действия</th></tr></thead>
+            <thead><tr><th>Название</th><th class="text-right">Вознаграждение</th><th class="text-right">Действия</th></tr></thead>
             <tbody>
               ${principals.map(p => `
                 <tr style="cursor:pointer" onclick="SettingsPage.openPrincipalModal(${p.id})" title="Редактировать принципала">
@@ -854,7 +854,7 @@ const SettingsPage = {
             <input type="text" class="form-control" id="principal-name" value="${isEdit ? principal.name : ''}" required>
           </div>
           <div class="form-group">
-            <label>Комиссия агента (%)</label>
+            <label>Вознаграждение агента (%)</label>
             <input type="number" class="form-control" id="principal-comm" value="${isEdit ? principal.agent_commission_pct : 10}" min="0" max="100" step="0.1">
             <div class="form-hint">Процент, который получает агент от суммы заказа</div>
           </div>
