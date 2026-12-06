@@ -430,7 +430,7 @@ test('кнопка «все заказы» раскрывает список з�
   page._general = { recent_orders: many.slice(0, 5), all_orders: many };
 
   // кнопка появляется, только если заказов больше, чем в «последних»
-  assert.match(page._ordersToggle(12, 5), /Все заказы за период · 12/);
+  assert.match(page._ordersToggle(12, 5), /Показать все 12/);
   assert.equal(page._ordersToggle(5, 5), '', 'раскрывать нечего — кнопки нет');
 
   const card = panels['dash-orders'];
@@ -438,13 +438,13 @@ test('кнопка «все заказы» раскрывает список з�
   page.month = null;
 
   page.toggleAllOrders();
-  assert.match(card.innerHTML, /Все заказы</);
+  assert.match(card.innerHTML, /Все заказы · 12/);
   assert.match(card.innerHTML, /Свернуть/);
   const rows = (card.innerHTML.match(/OrdersPage\.viewOrder/g) || []).length / 2;
   assert.equal(rows, 12, 'показаны все заказы периода');
 
   page.toggleAllOrders();
-  assert.match(card.innerHTML, /Последние заказы/);
+  assert.match(card.innerHTML, /Последние 5 из 12/);
   const folded = (card.innerHTML.match(/OrdersPage\.viewOrder/g) || []).length / 2;
   assert.equal(folded, 5);
 });
@@ -456,4 +456,61 @@ test('сервер: sum с НДС и список всех заказов пер
   assert.match(dashboard, /all_orders/);
   // ставка НДС подставляется числом, иначе в SQL попадёт строка
   assert.match(dashboard, /toFixed\(2\)/);
+});
+
+// --- Запрос 22: почему заказа нет в списке ---------------------------------
+
+test('список заказов говорит, сколько всего и что осталось за кадром', async () => {
+  const many = Array.from({ length: 7 }, (_, i) => ({
+    id: i + 1, order_number: `СЧ-${i + 1}`, order_date: '2026-11-02', status: 'new',
+    total: '1000.00', gross: '1220.00', is_closed: false, client_name: 'Клиент',
+  }));
+
+  const { page } = loadDashboard({
+    ...generalResponse,
+    recent_orders: many.slice(0, 5),
+    all_orders: many,
+  });
+  page.allOrdersOpen = false;
+  page.month = '2026-11';
+  await page.renderGeneral();
+  const markup = page._fakeContainer.innerHTML;
+
+  // заголовок честно говорит, что показаны не все
+  assert.match(markup, /Последние 5 из 7/);
+  assert.doesNotMatch(markup, /Все заказы · 7/, 'в свёрнутом виде — «последние»');
+
+  // и под списком сказано, сколько осталось
+  assert.match(markup, /Ещё 2 заказа не показаны/);
+
+  // граница отбора видна: заказ с датой 25.10 в ноябре не появится
+  assert.match(markup, /01\.11 — 30\.11/);
+});
+
+test('подпись «ещё N» склоняется и её нет, когда показано всё', () => {
+  const { page } = loadDashboard(generalResponse);
+  page.allOrdersOpen = false;
+
+  assert.match(page._foldNote(5, 6), /Ещё 1 заказ не показан/);
+  assert.match(page._foldNote(5, 7), /Ещё 2 заказа не показаны/);
+  assert.match(page._foldNote(5, 12), /Ещё 7 заказов не показаны/);
+  assert.equal(page._foldNote(5, 5), '', 'всё показано — подписи нет');
+  assert.equal(page._foldNote(0, 0), '');
+
+  // в раскрытом виде подписи тоже нет: она звала бы раскрыть уже раскрытое
+  page.allOrdersOpen = true;
+  assert.equal(page._foldNote(5, 12), '');
+});
+
+test('диапазон месяца считается по-настоящему, включая февраль', () => {
+  const { page } = loadDashboard(generalResponse);
+
+  page.month = '2026-11';
+  assert.equal(page._monthRangeCaption(), '01.11 — 30.11');
+  page.month = '2026-02';
+  assert.equal(page._monthRangeCaption(), '01.02 — 28.02', 'февраль 2026 не високосный');
+  page.month = '2028-02';
+  assert.equal(page._monthRangeCaption(), '01.02 — 29.02', 'а 2028 — високосный');
+  page.month = null;
+  assert.equal(page._monthRangeCaption(), '', 'за всё время границы нет');
 });

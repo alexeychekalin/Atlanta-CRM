@@ -93,6 +93,19 @@ const DashboardPage = {
       : 'Период: <strong>за всё время</strong>';
   },
 
+  /**
+   * Диапазон дат внутри месяца: «01.11 — 30.11». Нужен рядом с заказами:
+   * заказ с датой 25.10 в ноябре не появится, сколько ни листай, и человек
+   * должен видеть, по какой границе его отсекло.
+   */
+  _monthRangeCaption() {
+    if (!this.month) return '';
+    const [y, m] = this.month.split('-').map(Number);
+    const last = new Date(y, m, 0).getDate();
+    const pad = n => String(n).padStart(2, '0');
+    return `${pad(1)}.${pad(m)} — ${pad(last)}.${pad(m)}`;
+  },
+
   // === Общий дашборд ===
   async renderGeneral() {
     const container = document.getElementById('dashboard-content');
@@ -208,15 +221,18 @@ const DashboardPage = {
 
         <div class="card" id="dash-orders">
           <div class="card-header">
-            <div class="card-title">${this.allOrdersOpen ? 'Все заказы' : 'Последние заказы'}</div>
+            <div class="card-title">${this.allOrdersOpen
+              ? `Все заказы · ${allOrders.length}`
+              : `Последние 5 из ${allOrders.length}`}</div>
             <div class="card-header__side">
-              ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
+              <span class="dash-card-note">${this._rangeNote()}</span>
               ${this._ordersToggle(allOrders.length, data.recent_orders.length)}
             </div>
           </div>
           ${ordersShown.length > 0
             ? this._renderRecentOrders(ordersShown)
             : Table.emptyState('Нет заказов')}
+          ${this._foldNote(ordersShown.length, allOrders.length)}
         </div>
 
         <!-- Кто ещё не закрыт: по клиентам, а не по заказам. Вопрос, ради
@@ -279,6 +295,13 @@ const DashboardPage = {
     }
   },
 
+  /** «Ноябрь 2026 · 01.11 — 30.11» — чтобы была видна граница отбора. */
+  _rangeNote() {
+    if (!this.month) return 'за всё время';
+    const range = this._monthRangeCaption();
+    return `${esc(PeriodPicker.monthLabel(this.month))}${range ? ` · ${range}` : ''}`;
+  },
+
   /**
    * Кнопка под последними заказами. Если заказов ровно столько же, сколько
    * уместилось в «последние», раскрывать нечего — кнопку не показываем.
@@ -288,7 +311,7 @@ const DashboardPage = {
     if (total <= recentCount) return '';
     return this.allOrdersOpen
       ? `<button type="button" class="btn btn-secondary btn-sm dash-orders-toggle" onclick="DashboardPage.toggleAllOrders()">Свернуть</button>`
-      : `<button type="button" class="btn btn-secondary btn-sm dash-orders-toggle" onclick="DashboardPage.toggleAllOrders()">Все заказы за период · ${total}</button>`;
+      : `<button type="button" class="btn btn-secondary btn-sm dash-orders-toggle" onclick="DashboardPage.toggleAllOrders()">Показать все ${total} →</button>`;
   },
 
   /**
@@ -315,16 +338,32 @@ const DashboardPage = {
     const total = (this._general?.all_orders || []).length;
     card.innerHTML = `
       <div class="card-header">
-        <div class="card-title">${this.allOrdersOpen ? 'Все заказы' : 'Последние заказы'}</div>
+        <div class="card-title">${this.allOrdersOpen
+          ? `Все заказы · ${total}`
+          : `Последние 5 из ${total}`}</div>
         <div class="card-header__side">
-          ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
+          <span class="dash-card-note">${this._rangeNote()}</span>
           ${this._ordersToggle(total, recentCount)}
         </div>
       </div>
       ${orders.length > 0
         ? this._renderRecentOrders(orders)
         : Table.emptyState('Нет заказов')}
+      ${this._foldNote(orders.length, total)}
     `;
+  },
+
+  /**
+   * Подпись под свёрнутым списком: «Ещё 2 заказа — нажмите, чтобы показать».
+   * Без неё человек видит пять строк, не находит свой заказ и решает, что
+   * его нет, хотя он посчитан в плитке и лежит в списке целиком.
+   */
+  _foldNote(shown, total) {
+    if (this.allOrdersOpen || total <= shown) return '';
+    const rest = total - shown;
+    return `<button type="button" class="dash-fold-note" onclick="DashboardPage.toggleAllOrders()">
+      Ещё ${rest} ${this._plural(rest, 'заказ', 'заказа', 'заказов')} ${this._plural(rest, 'не показан', 'не показаны', 'не показаны')} — показать все
+    </button>`;
   },
 
   /**

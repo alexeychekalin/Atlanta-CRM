@@ -96,7 +96,9 @@ router.get('/', auth, async (req, res) => {
       FROM orders o
       LEFT JOIN clients c ON o.client_id = c.id
       WHERE 1 = 1 ${month ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')" : ''}
-      ORDER BY o.created_at DESC
+      -- «Последние» — по дате заказа, а не по моменту создания записи:
+      -- заказ, заведённый вчера задним числом, не должен прыгать наверх.
+      ORDER BY o.order_date DESC, o.id DESC
       LIMIT 5
     `;
 
@@ -130,7 +132,7 @@ router.get('/', auth, async (req, res) => {
       FROM orders o
       LEFT JOIN clients c ON o.client_id = c.id
       WHERE 1 = 1 ${month ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')" : ''}
-      ORDER BY o.created_at DESC
+      ORDER BY o.order_date DESC, o.id DESC
     `;
 
     const [kpiResult, clientsResult, monthlyResult, recentResult, unpaidResult, allOrdersResult] = await Promise.all([

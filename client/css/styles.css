@@ -3629,6 +3629,29 @@ input.search-clear-host,
   white-space: nowrap;
 }
 
+/* «Ещё 2 заказа не показаны» — кнопка-подпись под свёрнутым списком.
+   Выглядит как текст: это пояснение, а не действие, но кликается. */
+.dash-fold-note {
+  display: block;
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.dash-fold-note:hover {
+  border-color: var(--accent-teal);
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
+}
+
 /* Полоса НДС: оборот без НДС → НДС → с НДС. Раньше «с НДС» висело
    в скобках внутри каждого значения и удваивало высоту карточек. */
 .summary-strip {
