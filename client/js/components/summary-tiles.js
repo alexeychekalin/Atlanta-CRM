@@ -22,13 +22,31 @@ const SummaryTiles = {
     return Table.formatMoneyRaw(value);
   },
 
-  /** Одна плитка: подпись, значение, мелкая приписка. */
-  tile({ label, value, sub = '', tone = '', icon = '' }) {
+  /**
+   * Сумма с НДС: «с НДС 148 386 ₽». Считается по фактическому vat_amount
+   * заказа, а не умножением на ставку из настроек — у части заказов НДС
+   * мог быть нулевым или считаться по другой ставке.
+   */
+  grossCaption(gross, rate) {
+    const pct = Number(rate) || Number(Table.getVATSettings().rate) || 0;
+    const label = pct ? `с НДС ${pct}%` : 'с НДС';
+    return `${label} — ${this.money(gross)}`;
+  },
+
+  /**
+   * Одна плитка: подпись, значение, мелкая приписка.
+   * `gross` — сумма с НДС, показывается последней строкой: именно её
+   * называют, когда спрашивают «на сколько продал». Основная цифра
+   * остаётся без НДС, чтобы не смешивать базу и налог.
+   */
+  tile({ label, value, sub = '', gross = null, rate = 0, tone = '', icon = '' }) {
+    const hasGross = gross !== null && gross !== '' && isFinite(Number(gross));
     return `
       <div class="summary-tile${tone ? ` summary-tile--${tone}` : ''}">
         <div class="summary-tile__label">${icon ? `<span class="summary-tile__icon">${icon}</span>` : ''}${esc(label)}</div>
         <div class="summary-tile__value">${value}</div>
         ${sub ? `<div class="summary-tile__sub">${sub}</div>` : ''}
+        ${hasGross ? `<div class="summary-tile__gross">${this.grossCaption(gross, rate)}</div>` : ''}
       </div>
     `;
   },
@@ -43,7 +61,8 @@ const SummaryTiles = {
     return `в т.ч. НДС ${pct}% — ${this.money(amount)}`;
   },
 
-  /** Полоса под плитками: оборот без НДС → НДС → с НДС. */
+  /** Полоса под плитками: оборот без НДС → НДС → с НДС.
+   *  На дашборде не используется — там сумма с НДС стоит в самой плитке. */
   vatStrip({ net, vat, gross, rate }) {
     const pct = Number(rate) || Number(Table.getVATSettings().rate) || 0;
     if (!pct || !Number(vat)) return '';

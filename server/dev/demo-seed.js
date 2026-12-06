@@ -8,6 +8,8 @@ const orderNumberOf = require('../src/services/order-number').orderNumber;
 
 const q = (sql, params) => db.query(sql, params);
 const money = (n) => Math.round(n * 100) / 100;
+// Ставка НДС в демо. Та же, что в настройках ниже, — чтобы суммы сходились.
+const DEMO_VAT_RATE = 22;
 
 async function seed() {
   await db.pglite.waitReady;
@@ -276,12 +278,18 @@ async function seed() {
     const commission = money(subtotal * commPct / 100);
     // Номер заказа = номер счёта + дата счёта (как в боевом режиме)
     const orderNumber = orderNumberOf(o.invoice, o.date);
+    // НДС начисляется сверху и в демо заполняется так же, как в боевом
+    // расчёте: иначе в дашборде плитки «с НДС» показывали бы ноль.
+    const vatRate = DEMO_VAT_RATE;
+    const vatAmount = money(subtotal * vatRate / 100);
 
     const res = await q(
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct,
-        commission_amount, total, comment, invoice_number, invoice_date, payment_date, tracking_number, created_by, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,1,$15) RETURNING id`,
+        commission_amount, total, vat_rate, vat_amount, comment, invoice_number, invoice_date, payment_date,
+        tracking_number, created_by, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,1,$17) RETURNING id`,
       [orderNumber, clientId(o.client), o.principal, o.date, o.status, subtotal, commPct, commission, subtotal,
+       vatRate, vatAmount,
        `Комплект: ${drawing.name}`, o.invoice || null, o.invoice ? o.date : null,
        o.paid || null, o.tracking || null, o.date]
     );

@@ -5,6 +5,12 @@ const DashboardPage = {
   month: null,
   /** Поиск по клиентам на вкладке «Руководитель» (переживает перерисовку). */
   _managerQuery: '',
+  /** Графики свёрнуты по умолчанию: на телефоне это пол-экрана ради картинки. */
+  chartsOpen: false,
+  /** «Показать все заказы» под последними заказами. */
+  allOrdersOpen: false,
+  /** Последние данные «Общего» — нужны при раскрытии графиков без перезапроса. */
+  _general: null,
 
   /** Месяц по умолчанию — текущий: в статистике нужен он, а не «всё время». */
   currentMonth() {
@@ -101,8 +107,28 @@ const DashboardPage = {
       const closedCommission = Number(kpi.closed_commission) || 0;
       const openCount = parseInt(kpi.open_orders) || 0;
       const openAmount = Number(kpi.open_amount) || 0;
-      const activeClients = (data.unpaid_clients || []).length;
+      const unpaid = data.unpaid_clients || [];
+      const activeClients = unpaid.length;
       const paidDeals = closedCount;
+
+      // Суммы с НДС считает сервер по фактическому vat_amount каждого заказа;
+      // «Ждут закрытия» складываем из списка клиентов — это те же цифры.
+      const vatRate = Table.getVATSettings().rate;
+      const closedGross = Number(kpi.closed_gross) || 0;
+      // Вознаграждение — доход агента, НДС на него не начисляется: это не
+      // продажа товара. gross не передаём вовсе.
+      const openGross = Number(kpi.open_gross) || 0;
+      // «Ждут закрытия» — сумма долга по клиентам с НДС.
+      const unpaidGross = unpaid.reduce((sum, u) => sum + (Number(u.gross) || 0), 0);
+      // Если с НДС и без НДС совпали (НДС нигде не заполнен), строка «с НДС»
+      // повторяла бы верхнюю цифру и только занимала место.
+      const grossLine = (net, gross) =>
+        (Number(gross) > 0 && Math.abs(Number(gross) - Number(net)) >= 0.01 ? Number(gross) : null);
+      // «Все заказы» — тот же период, что и дашборд. Если месяц не выбран,
+      // это все заказы вообще; список приходит с сервера целиком.
+      const allOrders = data.all_orders || data.recent_orders || [];
+      const ordersShown = this.allOrdersOpen ? allOrders : data.recent_orders;
+      this._general = data;
 
       container.innerHTML = `
         <div class="report-period">${this._periodCaption()}</div>
@@ -115,6 +141,8 @@ const DashboardPage = {
             label: 'Продажи',
             value: SummaryTiles.money(closedAmount),
             sub: `${closedCount} ${this._plural(closedCount, 'сделка', 'сделки', 'сделок')}`,
+            gross: grossLine(closedAmount, closedGross),
+            rate: vatRate,
             tone: 'green',
           })}
           ${SummaryTiles.tile({
@@ -123,12 +151,15 @@ const DashboardPage = {
             sub: closedAmount > 0
               ? `${SummaryTiles.percent(closedCommission / closedAmount * 100)} от продаж`
               : 'нет закрытых сделок',
+            // без gross: вознаграждение — не товар, НДС на него нет
             tone: 'violet',
           })}
           ${SummaryTiles.tile({
             label: 'В работе',
             value: SummaryTiles.money(openAmount),
             sub: `${openCount} ${this._plural(openCount, 'сделка', 'сделки', 'сделок')} · ещё ${SummaryTiles.money(Number(kpi.open_commission) || 0)}`,
+            gross: grossLine(openAmount, openGross),
+            rate: vatRate,
             tone: 'blue',
           })}
           ${SummaryTiles.tile({
@@ -137,42 +168,54 @@ const DashboardPage = {
             sub: activeClients
               ? `${this._plural(activeClients, 'клиент', 'клиента', 'клиентов')} с долгом`
               : 'все закрыты',
+            gross: grossLine(unpaid.reduce((sum, u) => sum + (Number(u.amount) || 0), 0), unpaidGross),
+            rate: vatRate,
             tone: activeClients ? 'amber' : '',
           })}
         </div>
-        ${SummaryTiles.vatStrip({
-          net: closedAmount,
-          vat: Number(kpi.closed_vat) || 0,
-          gross: closedAmount + (Number(kpi.closed_vat) || 0),
-          rate: Table.getVATSettings().rate,
-        })}
 
-        <div class="charts-grid">
-          <div class="card">
-            <div class="card-header">
-              <div class="card-title">Заказы по месяцам</div>
-            </div>
-            <div class="chart-container">
-              <canvas id="chart-monthly"></canvas>
-            </div>
-          </div>
-          <div class="card">
-            <div class="card-header">
-              <div class="card-title">Статусы заказов</div>
-            </div>
-            <div class="chart-container">
-              <canvas id="chart-statuses"></canvas>
+        <!-- Графики в свёрнутой панели: это справочная картинка, а не ответ
+             на вопрос «сколько я продал». По умолчанию закрыты — на телефоне
+             два графика занимали пол-экрана до самих заказов. -->
+        <div class="dash-panel${this.chartsOpen ? ' is-open' : ''}" id="dash-charts">
+          <button type="button" class="dash-panel__head" onclick="DashboardPage.toggleCharts()"
+                  aria-expanded="${this.chartsOpen ? 'true' : 'false'}" aria-controls="dash-charts-body">
+            <span class="dash-panel__chevron" aria-hidden="true">▸</span>
+            <span class="dash-panel__title">Графики</span>
+            <span class="dash-panel__hint">${data.monthly.length} ${this._plural(data.monthly.length, 'месяц', 'месяца', 'месяцев')} с продажами</span>
+          </button>
+          <div class="dash-panel__body" id="dash-charts-body">
+            <div class="charts-grid">
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title">Заказы по месяцам</div>
+                </div>
+                <div class="chart-container">
+                  <canvas id="chart-monthly"></canvas>
+                </div>
+              </div>
+              <div class="card">
+                <div class="card-header">
+                  <div class="card-title">Статусы заказов</div>
+                </div>
+                <div class="chart-container">
+                  <canvas id="chart-statuses"></canvas>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="card">
+        <div class="card" id="dash-orders">
           <div class="card-header">
-            <div class="card-title">Последние заказы</div>
-            ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
+            <div class="card-title">${this.allOrdersOpen ? 'Все заказы' : 'Последние заказы'}</div>
+            <div class="card-header__side">
+              ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
+              ${this._ordersToggle(allOrders.length, data.recent_orders.length)}
+            </div>
           </div>
-          ${data.recent_orders.length > 0
-            ? this._renderRecentOrders(data.recent_orders)
+          ${ordersShown.length > 0
+            ? this._renderRecentOrders(ordersShown)
             : Table.emptyState('Нет заказов')}
         </div>
 
@@ -227,28 +270,106 @@ const DashboardPage = {
         ` : ''}
       `;
 
-      // Рисуем графики
-      if (data.monthly.length > 0) {
-        Charts.drawBarChart('chart-monthly', data.monthly.map(m => ({
-          label: m.month_label || m.month,
-          value: parseFloat(m.amount),
-        })));
-      }
-
-      const statusData = [
-        { key: 'new', label: 'Новые', value: parseInt(kpi.new_orders) },
-        { key: 'in_progress', label: 'В работе', value: parseInt(kpi.in_progress_orders) },
-        { key: 'paid', label: 'Оплачены', value: parseInt(kpi.paid_orders) },
-        { key: 'completed', label: 'Отгружены', value: parseInt(kpi.completed_orders) },
-        { key: 'cancelled', label: 'Отменены', value: parseInt(kpi.cancelled_orders) },
-      ].filter(d => d.value > 0);
-
-      if (statusData.length > 0) {
-        Charts.drawDonutChart('chart-statuses', statusData);
-      }
+      // Графики рисуем только в раскрытой панели: в скрытой у canvas нулевая
+      // ширина, и диаграмма получилась бы пустой. При раскрытии — перерисуем.
+      if (this.chartsOpen) this._drawCharts(data);
 
     } catch (err) {
       container.innerHTML = `<div class="empty-state"><div class="empty-state-icon">⚠️</div><div class="empty-state-text">${err.message}</div></div>`;
+    }
+  },
+
+  /**
+   * Кнопка под последними заказами. Если заказов ровно столько же, сколько
+   * уместилось в «последние», раскрывать нечего — кнопку не показываем.
+   * Аргумент total приходит из данных, а не считается снова.
+   */
+  _ordersToggle(total, recentCount) {
+    if (total <= recentCount) return '';
+    return this.allOrdersOpen
+      ? `<button type="button" class="btn btn-secondary btn-sm dash-orders-toggle" onclick="DashboardPage.toggleAllOrders()">Свернуть</button>`
+      : `<button type="button" class="btn btn-secondary btn-sm dash-orders-toggle" onclick="DashboardPage.toggleAllOrders()">Все заказы за период · ${total}</button>`;
+  },
+
+  /**
+   * Раскрыть/свернуть полный список. Данные уже пришли вместе с дашбордом,
+   * поэтому повторного запроса нет — только перерисовка блока заказов.
+   * Страницу не перерисовываем целиком: иначе слетит прокрутка и панель
+   * графиков схлопнется обратно.
+   */
+  toggleAllOrders() {
+    this.allOrdersOpen = !this.allOrdersOpen;
+    const data = this._general;
+    if (!data) return;
+    const card = document.getElementById('dash-orders');
+    if (!card) return;
+
+    const allOrders = data.all_orders || data.recent_orders || [];
+    const ordersShown = this.allOrdersOpen ? allOrders : data.recent_orders;
+    this._paintOrders(card, ordersShown);
+  },
+
+  /** Перерисовывает только карточку заказов — шапку с кнопкой и список. */
+  _paintOrders(card, orders) {
+    const recentCount = (this._general?.recent_orders || []).length;
+    const total = (this._general?.all_orders || []).length;
+    card.innerHTML = `
+      <div class="card-header">
+        <div class="card-title">${this.allOrdersOpen ? 'Все заказы' : 'Последние заказы'}</div>
+        <div class="card-header__side">
+          ${this.month ? `<span class="dash-card-note">${esc(PeriodPicker.monthLabel(this.month))}</span>` : ''}
+          ${this._ordersToggle(total, recentCount)}
+        </div>
+      </div>
+      ${orders.length > 0
+        ? this._renderRecentOrders(orders)
+        : Table.emptyState('Нет заказов')}
+    `;
+  },
+
+  /**
+   * Рисует оба графика по последним данным. Вызывается только когда панель
+   * раскрыта: у скрытого canvas нулевая ширина.
+   */
+  _drawCharts(data) {
+    if (!data) return;
+    const monthly = data.monthly || [];
+    if (monthly.length > 0) {
+      Charts.drawBarChart('chart-monthly', monthly.map(m => ({
+        label: m.month_label || m.month,
+        value: parseFloat(m.amount),
+      })));
+    }
+
+    const kpi = data.kpi || {};
+    const statusData = [
+      { key: 'new', label: 'Новые', value: parseInt(kpi.new_orders) || 0 },
+      { key: 'in_progress', label: 'В работе', value: parseInt(kpi.in_progress_orders) || 0 },
+      { key: 'paid', label: 'Оплачены', value: parseInt(kpi.paid_orders) || 0 },
+      { key: 'completed', label: 'Отгружены', value: parseInt(kpi.completed_orders) || 0 },
+      { key: 'cancelled', label: 'Отменены', value: parseInt(kpi.cancelled_orders) || 0 },
+    ].filter(d => d.value > 0);
+
+    if (statusData.length > 0) {
+      Charts.drawDonutChart('chart-statuses', statusData);
+    }
+  },
+
+  /**
+   * Раскрыть/свернуть графики. Состояние запоминаем в флаге, а не читаем из
+   * DOM: перерисовка по смене месяца вернёт панель в то же положение.
+   * Рисуем в следующем кадре — браузер должен сначала разложить панель,
+   * иначе canvas всё ещё нулевой ширины.
+   */
+  toggleCharts() {
+    this.chartsOpen = !this.chartsOpen;
+    const panel = document.getElementById('dash-charts');
+    if (!panel) return;
+    panel.classList.toggle('is-open', this.chartsOpen);
+    const head = panel.querySelector('.dash-panel__head');
+    if (head) head.setAttribute('aria-expanded', this.chartsOpen ? 'true' : 'false');
+    if (this.chartsOpen) {
+      requestAnimationFrame(() => this._drawCharts(this._general));
     }
   },
 
@@ -266,7 +387,8 @@ const DashboardPage = {
               <th>Клиент</th>
               <th>Статус</th>
               <th>Закрыта</th>
-              <th class="text-right">Сумма</th>
+              <th class="text-right">Без НДС</th>
+              <th class="text-right">С НДС</th>
             </tr>
           </thead>
           <tbody>
@@ -277,7 +399,8 @@ const DashboardPage = {
                 <td>${esc(o.client_name) || '—'}</td>
                 <td>${Table.statusBadge(o.status)}</td>
                 <td style="font-size:0.85rem;color:${o.is_closed ? 'var(--accent-teal)' : 'var(--text-muted)'}">${o.is_closed ? 'да' : '—'}</td>
-                <td class="text-right">${Table.formatMoney(o.total)}</td>
+                <td class="text-right">${Table.formatMoneyRaw(o.total)}</td>
+                <td class="text-right" style="font-weight:600">${Table.formatMoneyRaw(o.gross ?? o.total)}</td>
               </tr>
             `).join('')}
           </tbody>
@@ -288,7 +411,7 @@ const DashboardPage = {
           <div class="report-row is-clickable" onclick="OrdersPage.viewOrder(${o.id})" title="Нажмите для просмотра заказа">
             <div class="report-row__top">
               <span class="report-row__name font-mono">${esc(o.order_number)}</span>
-              <span class="report-row__sum">${Table.formatMoney(o.total)}</span>
+              <span class="report-row__sum">${Table.formatMoneyRaw(o.gross ?? o.total)}</span>
             </div>
             <div class="report-row__mid">${esc(o.client_name) || '—'}</div>
             <div class="report-row__calc">

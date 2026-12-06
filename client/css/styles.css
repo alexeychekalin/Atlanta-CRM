@@ -3546,6 +3546,89 @@ input.search-clear-host,
   text-overflow: ellipsis;
 }
 
+/* Сумма с НДС — последней строкой в плитке. Отделена линией: это другая
+   база (с налогом), и складывать её с верхней цифрой нельзя. */
+.summary-tile__gross {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--border-color);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.summary-tile--green .summary-tile__gross { color: var(--accent-teal); }
+
+/* === Сворачиваемая панель графиков === */
+.dash-panel {
+  margin-bottom: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.dash-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dash-panel__head:hover { background: var(--bg-tertiary); }
+
+.dash-panel__chevron {
+  display: inline-block;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  transition: transform 0.15s;
+}
+
+.dash-panel.is-open .dash-panel__chevron { transform: rotate(90deg); }
+
+.dash-panel__title {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.dash-panel__hint {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* Свёрнуто — тела нет в потоке: не занимает место и не рисует пустой canvas */
+.dash-panel__body { display: none; padding: 0 14px 14px; }
+.dash-panel.is-open .dash-panel__body { display: block; }
+.dash-panel .charts-grid { margin-bottom: 0; }
+
+/* Кнопка «все заказы» и подпись периода в шапке карточки */
+.card-header__side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.dash-orders-toggle {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
 /* Полоса НДС: оборот без НДС → НДС → с НДС. Раньше «с НДС» висело
    в скобках внутри каждого значения и удваивало высоту карточек. */
 .summary-strip {
@@ -4913,6 +4996,24 @@ input.search-clear-host,
 
   /* Таблицы дашборда прячем — вместо них строки-карточки */
   .dash-desktop-only { display: none; }
+
+  /* Шапка карточки на телефоне: заголовок слева, кнопка под ним на всю
+     ширину. Иначе «Все заказы за период · 12» выдавливает заголовок. */
+  .card-header__side {
+    width: 100%;
+    justify-content: space-between;
+    margin-top: 6px;
+  }
+
+  .dash-orders-toggle {
+    flex: 1;
+    min-height: 38px;
+  }
+
+  /* Панель графиков: подпись «N месяцев» на телефоне не нужна */
+  .dash-panel__hint { display: none; }
+
+  .dash-panel__head { min-height: 44px; }
 
   .dash-card-note {
     font-size: 0.78rem;

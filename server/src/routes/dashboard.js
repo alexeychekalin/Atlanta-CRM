@@ -3,6 +3,7 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const { parseMonth } = require('../services/month-param');
 const { CLOSED_SQL, CLOSED_AT_SQL } = require('../services/order-closed');
+const { getVatSettings } = require('../services/pricing');
 
 const router = express.Router();
 
@@ -14,6 +15,13 @@ router.get('/', auth, async (req, res) => {
     // Считаем в SQL, а не в JS: сервер и база в одной зоне.
     const month = parseMonth(req.query.month);
     const periodParams = month ? [`${month}-01`] : [];
+
+    // Ставка НДС нужна внутри SUM: у старых заказов vat_amount пуст, и без
+    // неё «с НДС» совпадало бы с суммой без НДС. Подставляем числом, а не
+    // параметром: $1 уже занят месяцем, а toFixed гарантирует, что в SQL
+    // попадёт число, а не строка из настроек.
+    const vat = await getVatSettings();
+    const rate = Number(vat.rate) > 0 ? Number(vat.rate).toFixed(2) : '0';
 
     // Период по ДАТЕ ЗАКРЫТИЯ, а не по дате заказа: продажи считаются
     // тогда, когда деньги пришли. Иначе деньги за октябрь попадали
@@ -35,6 +43,11 @@ router.get('/', auth, async (req, res) => {
         COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_amount,
         COALESCE(SUM(o.commission_amount) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_commission,
         COALESCE(SUM(o.vat_amount) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_vat,
+        -- Суммы «с НДС»: у старых заказов vat_amount пуст, поэтому берём
+        -- сумму с начисленным НДС, а пустой vat_amount добиваем ставкой из
+        -- настроек. Иначе плитка показывала бы «с НДС» равным сумме без НДС.
+        COALESCE(SUM(o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100))
+          FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_gross,
         COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0)
           AS total_amount,
         COALESCE(SUM(o.subtotal) FILTER (WHERE o.status <> 'cancelled' ${orderPeriod}), 0) AS total_subtotal,
@@ -42,6 +55,8 @@ router.get('/', auth, async (req, res) => {
         COALESCE(SUM(o.vat_amount) FILTER (WHERE o.status <> 'cancelled' ${orderPeriod}), 0) AS total_vat,
         COUNT(*) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}) AS open_orders,
         COALESCE(SUM(o.total) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_amount,
+        COALESCE(SUM(o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100))
+          FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_gross,
         COALESCE(SUM(o.commission_amount) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_commission,
         COUNT(CASE WHEN o.status = 'new' THEN 1 END) as new_orders,
         COUNT(CASE WHEN o.status = 'in_progress' THEN 1 END) as in_progress_orders,
@@ -73,7 +88,8 @@ router.get('/', auth, async (req, res) => {
 
     // Последние 5 заказов
     const recentQuery = `
-      SELECT o.id, o.order_number, o.order_date, o.status, o.total,
+      SELECT o.id, o.order_number, o.order_date, o.status, o.total, o.vat_amount,
+             (o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100)) AS gross,
              o.payment_date, o.closed_at,
              (${CLOSED_SQL}) AS is_closed,
              c.name as client_name
@@ -90,6 +106,7 @@ router.get('/', auth, async (req, res) => {
       SELECT c.id AS client_id, c.name AS client_name,
              COUNT(*) AS orders_count,
              COALESCE(SUM(o.total), 0) AS amount,
+             COALESCE(SUM(o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100)), 0) AS gross,
              COALESCE(SUM(o.commission_amount), 0) AS commission,
              MIN(o.order_date) AS oldest_order_date,
              MAX(o.order_date) AS last_order_date
@@ -101,12 +118,28 @@ router.get('/', auth, async (req, res) => {
       ORDER BY amount DESC
     `;
 
-    const [kpiResult, clientsResult, monthlyResult, recentResult, unpaidResult] = await Promise.all([
+    // Все заказы периода: кнопка «Показать все» под последними заказами.
+    // Отдельный endpoint, а не /api/orders?limit=1000 — там своя пагинация
+    // и фильтры, а здесь нужен ровно текущий период дашборда.
+    const allOrdersQuery = `
+      SELECT o.id, o.order_number, o.order_date, o.status, o.total, o.vat_amount,
+             (o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100)) AS gross,
+             o.payment_date, o.closed_at,
+             (${CLOSED_SQL}) AS is_closed,
+             c.name as client_name
+      FROM orders o
+      LEFT JOIN clients c ON o.client_id = c.id
+      WHERE 1 = 1 ${month ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')" : ''}
+      ORDER BY o.created_at DESC
+    `;
+
+    const [kpiResult, clientsResult, monthlyResult, recentResult, unpaidResult, allOrdersResult] = await Promise.all([
       db.query(kpiQuery, periodParams),
       db.query(clientsQuery),
       db.query(monthlyQuery),
       db.query(recentQuery, periodParams),
       db.query(unpaidQuery, periodParams),
+      db.query(allOrdersQuery, periodParams),
     ]);
 
     res.json({
@@ -116,6 +149,7 @@ router.get('/', auth, async (req, res) => {
       },
       monthly: monthlyResult.rows,
       recent_orders: recentResult.rows,
+      all_orders: allOrdersResult.rows,
       unpaid_clients: unpaidResult.rows,
       month,
     });

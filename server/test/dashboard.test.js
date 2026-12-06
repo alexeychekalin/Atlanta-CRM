@@ -43,6 +43,9 @@ function loadDashboard(data) {
       emptyState: text => `<div class="empty-state">${text}</div>`,
     },
     Charts: { drawBarChart: () => {}, drawDonutChart: () => {} },
+    // В браузере панель сначала раскладывается, потом рисуем графики.
+    // В тестах кадра нет — выполняем сразу, иначе графики не нарисуются.
+    requestAnimationFrame: (fn) => fn(),
     PeriodPicker: undefined,
   };
   vm.createContext(sandbox);
@@ -60,9 +63,41 @@ function loadDashboard(data) {
   const page = sandbox.DashboardPage;
   const html = [];
   page._fakeContainer = { set innerHTML(value) { html.push(value); }, get innerHTML() { return html.join(''); } };
-  sandbox.document.getElementById = (id) => (id === 'dashboard-content' ? page._fakeContainer : null);
+  // Панель графиков и карточка заказов: заглушки, которые запоминают классы.
+  const panels = {};
+  const stub = (id) => {
+    if (panels[id]) return panels[id];
+    const el = {
+      id,
+      innerHTML: '',
+      _classes: new Set(),
+      querySelector: () => ({ setAttribute: () => {} }),
+    };
+    // Методы замыкаются на el, а не на this: страница вызывает
+    // panel.classList.toggle(...) в отрыве от объекта.
+    el.classList = {
+      toggle: (name, on) => {
+        if (on === undefined) return el._classes.has(name);
+        if (on) el._classes.add(name); else el._classes.delete(name);
+      },
+      contains: (name) => el._classes.has(name),
+      add: (name) => el._classes.add(name),
+      remove: (name) => el._classes.delete(name),
+    };
+    panels[id] = el;
+    return el;
+  };
+  panels['dash-charts'] = stub('dash-charts');
+  panels['dash-orders'] = stub('dash-orders');
 
-  return { page, sandbox, requested, html };
+  sandbox.document.getElementById = (id) => {
+    if (id === 'dashboard-content') return page._fakeContainer;
+    if (id === 'dash-charts' || id === 'dash-orders') return panels[id];
+    return null;
+  };
+  sandbox.__panels = panels;
+
+  return { page, sandbox, requested, html, panels };
 }
 
 const kpi = {
@@ -308,4 +343,117 @@ test('плитки: проценты по-русски, ноль без выду
   assert.equal(T.percent(9.3333), '9,3 %');
   assert.equal(T.percent(10, 0), '10 %');
   assert.equal(T.percent(NaN), '—');
+});
+
+// --- Запрос 21: сумма с НДС, все заказы, скрытые графики -------------------
+
+test('плитка показывает сумму с НДС отдельной строкой', () => {
+  const { sandbox } = loadDashboard(generalResponse);
+  const T = sandbox.SummaryTiles;
+
+  const html = T.tile({ label: 'Продажи', value: T.money(1000), gross: 1220, rate: 22 });
+  assert.match(html, /summary-tile__value/, 'основная цифра без НДС');
+  assert.match(html, /summary-tile__gross/, 'сумма с НДС внизу');
+  assert.match(html, /с НДС 22%/, 'ставка в подписи');
+  assert.match(html, /1\s*220/, 'сумма с НДС');
+
+  // без gross строки нет — не показываем пустую «с НДС — 0 ₽»
+  const plain = T.tile({ label: 'Клиентов', value: 5 });
+  assert.doesNotMatch(plain, /summary-tile__gross/);
+});
+
+test('«Ждут закрытия»: с НДС считается по клиентам, а не подставляется чужое', async () => {
+  const response = {
+    kpi: {
+      total_orders: 3, closed_orders: 1, closed_amount: '1000.00', closed_gross: '1220.00',
+      closed_commission: '100.00', closed_vat: '220.00',
+      open_orders: 2, open_amount: '500.00', open_gross: '610.00', open_commission: '50.00',
+      new_orders: 2, in_progress_orders: 0, paid_orders: 0, completed_orders: 1,
+      cancelled_orders: 0, total_clients: 2,
+    },
+    monthly: [], recent_orders: [], all_orders: [],
+    unpaid_clients: [
+      { client_id: 1, client_name: 'Альфа', orders_count: '1', amount: '300.00',
+        gross: '366.00', commission: '30.00', oldest_order_date: '2026-09-01' },
+      { client_id: 2, client_name: 'Бета', orders_count: '1', amount: '200.00',
+        gross: '244.00', commission: '20.00', oldest_order_date: '2026-09-02' },
+    ],
+    month: null,
+  };
+
+  const { page } = loadDashboard(response);
+  await page.renderGeneral();
+  const markup = page._fakeContainer.innerHTML;
+
+  // 366 + 244 = 610 — сумма по клиентам, а не общий оборот «в работе»
+  const block = markup.split('Ждут закрытия')[1] || '';
+  assert.match(block, /610/, 'сумма с НДС по клиентам');
+  // вознаграждение — доход агента, НДС на него не начисляется
+  const commissionBlock = markup.split('Моё вознаграждение')[1]?.split('summary-tile')[0] || '';
+  assert.doesNotMatch(commissionBlock, /с НДС/, 'у вознаграждения нет строки «с НДС»');
+});
+
+test('графики спрятаны в свёрнутую панель и не рисуются, пока её не откроют', async () => {
+  const { page, sandbox, panels } = loadDashboard(generalResponse);
+  const drawn = [];
+  sandbox.Charts.drawBarChart = (id) => drawn.push(id);
+  sandbox.Charts.drawDonutChart = (id) => drawn.push(id);
+
+  await page.renderGeneral();
+  const markup = page._fakeContainer.innerHTML;
+
+  // панель есть, но закрыта
+  assert.match(markup, /class="dash-panel"/);
+  assert.doesNotMatch(markup, /class="dash-panel is-open"/);
+  assert.match(markup, /Графики/);
+  assert.equal(drawn.length, 0, 'в скрытой панели canvas нулевой ширины — не рисуем');
+
+  // открыли — canvas появился в раскладке, графики рисуются
+  page.toggleCharts();
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(page.chartsOpen, true);
+  assert.ok(panels['dash-charts']._classes.has('is-open'), 'панель раскрыта');
+  assert.deepEqual(drawn, ['chart-monthly', 'chart-statuses']);
+});
+
+test('кнопка «все заказы» раскрывает список за месяц и сворачивает обратно', () => {
+  const many = Array.from({ length: 12 }, (_, i) => ({
+    id: i + 1, order_number: `СЧ-${i + 1}`, order_date: '2026-11-02', status: 'new',
+    total: '1000.00', gross: '1220.00', is_closed: false, client_name: 'Клиент',
+  }));
+
+  const { page, panels } = loadDashboard({
+    ...generalResponse,
+    recent_orders: many.slice(0, 5),
+    all_orders: many,
+  });
+  page._general = { recent_orders: many.slice(0, 5), all_orders: many };
+
+  // кнопка появляется, только если заказов больше, чем в «последних»
+  assert.match(page._ordersToggle(12, 5), /Все заказы за период · 12/);
+  assert.equal(page._ordersToggle(5, 5), '', 'раскрывать нечего — кнопки нет');
+
+  const card = panels['dash-orders'];
+  page.allOrdersOpen = false;
+  page.month = null;
+
+  page.toggleAllOrders();
+  assert.match(card.innerHTML, /Все заказы</);
+  assert.match(card.innerHTML, /Свернуть/);
+  const rows = (card.innerHTML.match(/OrdersPage\.viewOrder/g) || []).length / 2;
+  assert.equal(rows, 12, 'показаны все заказы периода');
+
+  page.toggleAllOrders();
+  assert.match(card.innerHTML, /Последние заказы/);
+  const folded = (card.innerHTML.match(/OrdersPage\.viewOrder/g) || []).length / 2;
+  assert.equal(folded, 5);
+});
+
+test('сервер: sum с НДС и список всех заказов периода', () => {
+  const dashboard = read('../../server/src/routes/dashboard.js');
+  assert.match(dashboard, /closed_gross/);
+  assert.match(dashboard, /open_gross/);
+  assert.match(dashboard, /all_orders/);
+  // ставка НДС подставляется числом, иначе в SQL попадёт строка
+  assert.match(dashboard, /toFixed\(2\)/);
 });
