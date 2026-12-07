@@ -128,8 +128,11 @@ const DashboardPage = {
       // «Ждут закрытия» складываем из списка клиентов — это те же цифры.
       const vatRate = Table.getVATSettings().rate;
       const closedGross = Number(kpi.closed_gross) || 0;
-      // Вознаграждение — доход агента, НДС на него не начисляется: это не
-      // продажа товара. gross не передаём вовсе.
+      // НДС на вознаграждение: агент выставляет принципалу счёт на свою
+      // услугу, и налог считается от той же ставки, что и в заказах.
+      // Округляем до копеек сразу — иначе в подписи всплывут третьи знаки.
+      const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+      const commissionGross = round2(closedCommission * (1 + vatRate / 100));
       const openGross = Number(kpi.open_gross) || 0;
       // «Ждут закрытия» — сумма долга по клиентам с НДС.
       const unpaidGross = unpaid.reduce((sum, u) => sum + (Number(u.gross) || 0), 0);
@@ -164,7 +167,8 @@ const DashboardPage = {
             sub: closedAmount > 0
               ? `${SummaryTiles.percent(closedCommission / closedAmount * 100)} от продаж`
               : 'нет закрытых сделок',
-            // без gross: вознаграждение — не товар, НДС на него нет
+            gross: grossLine(closedCommission, commissionGross),
+            rate: vatRate,
             tone: 'violet',
           })}
           ${SummaryTiles.tile({
