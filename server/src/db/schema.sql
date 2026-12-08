@@ -105,6 +105,22 @@ CREATE TABLE IF NOT EXISTS clients (
 );
 
 -- Товары/услуги
+-- Ставка вознаграждения на паре «агент + клиент»: у одного агента с разными
+-- клиентами условия разные. Записи нет — работает ставка агента (10%).
+CREATE TABLE IF NOT EXISTS agent_client_rates (
+    id SERIAL PRIMARY KEY,
+    principal_id INT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+    client_id INT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    commission_pct NUMERIC(5,2) NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW(),
+    CONSTRAINT agent_client_rates_pair_uq UNIQUE (principal_id, client_id),
+    CONSTRAINT agent_client_rates_pct_chk CHECK (commission_pct >= 0 AND commission_pct <= 100)
+);
+
+CREATE INDEX IF NOT EXISTS agent_client_rates_pair_idx
+    ON agent_client_rates(principal_id, client_id);
+
 CREATE TABLE IF NOT EXISTS products (
   id SERIAL PRIMARY KEY,
   name VARCHAR(255) NOT NULL,

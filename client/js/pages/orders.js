@@ -702,7 +702,7 @@ const OrdersPage = {
     });
 
     // Bind events
-    document.getElementById('order-principal').addEventListener('change', () => this.recalcTotals());
+    document.getElementById('order-principal').addEventListener('change', () => this._loadPairRate());
     document.getElementById('order-client').addEventListener('change', () => this._onClientChange());
 
     // Если клиент уже выбран (редактирование), загрузить чертежи
@@ -710,7 +710,7 @@ const OrdersPage = {
       this._onClientChange();
     }
 
-    this.recalcTotals();
+    this._loadPairRate();
     // Номер по счёту показываем сразу: при создании это «б/н», при
     // редактировании — уже собранный номер
     this._updateNumberPreview();
@@ -722,6 +722,29 @@ const OrdersPage = {
         this._updateNumberPreview();
       }
     }
+  },
+
+  /**
+   * Ставка вознаграждения для выбранной пары «агент + клиент».
+   * Сервер знает точное правило, поэтому спрашиваем его, а не гадаем
+   * по data-атрибуту агента: у клиента может быть своя ставка.
+   * Пока ответа нет — показываем ставку агента, чтобы цифра не мигала.
+   */
+  async _loadPairRate() {
+    const principalId = document.getElementById('order-principal')?.value;
+    const clientId = document.getElementById('order-client')?.value;
+    if (!principalId) { this._pairRate = null; return; }
+
+    try {
+      const res = await API.get(`/principals/${principalId}/rates/${clientId || 0}`);
+      this._pairRate = {
+        pct: Number(res.commission_pct) || 0,
+        source: res.source,
+      };
+    } catch {
+      this._pairRate = null;
+    }
+    this.recalcTotals();
   },
 
   async _onClientChange() {
@@ -1310,7 +1333,11 @@ const OrdersPage = {
 
     const principalSelect = document.getElementById('order-principal');
     const selectedOption = principalSelect?.selectedOptions[0];
-    const commPct = parseFloat(selectedOption?.dataset?.comm) || 0;
+    // Ставка пары важнее ставки агента: у клиента могут быть свои условия
+    const agentPct = parseFloat(selectedOption?.dataset?.comm) || 0;
+    const commPct = this._pairRate ? this._pairRate.pct : agentPct;
+    const rateNote = this._pairRate && this._pairRate.source === 'client'
+      ? ' · своя ставка для клиента' : '';
     const commission = subtotalFinal * commPct / 100;
     const total = subtotalFinal;
 
@@ -1328,7 +1355,7 @@ const OrdersPage = {
         <div style="font-size:1.1rem;">Итого: <strong style="color:var(--accent-teal)">${Table.formatMoney(total)}</strong></div>
         ${levelHint}
         <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px">Базовая сумма: ${Table.formatMoneyRaw(subtotalBase)}</div>
-        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px">в т.ч. вознаграждение агента (${commPct}%): ${Table.formatMoney(commission)}</div>
+        <div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px">в т.ч. вознаграждение агента (${commPct}%${rateNote}): ${Table.formatMoney(commission)}</div>
       `;
     }
   },

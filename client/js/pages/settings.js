@@ -810,7 +810,7 @@ const SettingsPage = {
       container.innerHTML = `
         <div class="table-wrapper">
           <table class="data-table">
-            <thead><tr><th>Название</th><th class="text-right">Вознаграждение</th><th class="text-right">Действия</th></tr></thead>
+            <thead><tr><th>Название</th><th class="text-right">По умолчанию</th><th class="text-right">Действия</th></tr></thead>
             <tbody>
               ${principals.map(p => `
                 <tr style="cursor:pointer" onclick="SettingsPage.openPrincipalModal(${p.id})" title="Редактировать агента">
@@ -818,6 +818,9 @@ const SettingsPage = {
                   <td class="text-right text-accent">${p.agent_commission_pct}%</td>
                   <td class="text-right" onclick="event.stopPropagation()">
                     <div class="table-actions" style="justify-content:flex-end">
+                      <button class="btn btn-secondary btn-sm" style="white-space:nowrap"
+                              onclick="SettingsPage.openAgentRates(${p.id})"
+                              title="Своя ставка для отдельных клиентов">Ставки по клиентам</button>
                       ${Table.actionBtn(Table.editIcon, 'Редактировать', `SettingsPage.openPrincipalModal(${p.id})`)}
                       ${Table.actionBtn(Table.deleteIcon, 'Удалить', `SettingsPage.deletePrincipal(${p.id})`, 'btn-danger')}
                     </div>
@@ -879,6 +882,91 @@ const SettingsPage = {
         <button class="btn btn-primary" onclick="SettingsPage.savePrincipal(${isEdit ? principal.id : 'null'})">${isEdit ? 'Сохранить' : 'Создать'}</button>
       `,
     });
+  },
+
+  /**
+   * Ставки агента по клиентам. Показываем только тех клиентов, с кем у
+   * этого агента есть заказы, плюс уже настроенные исключения: список из
+   * сотни клиентов, половина которых никогда не работала с агентом,
+   * настраивать невозможно.
+   */
+  async openAgentRates(id) {
+    try {
+      const res = await API.get(`/principals/${id}/rates`);
+      const { agent, base_pct: basePct, rates } = res;
+
+      const rows = rates.map(r => `
+        <tr>
+          <td>${esc(r.client_name)}</td>
+          <td class="text-right" style="width:150px">
+            <input type="number" class="form-control form-control-sm agent-rate-input"
+                   data-client="${r.client_id}"
+                   value="${r.commission_pct !== null ? Number(r.commission_pct) : ''}"
+                   placeholder="${basePct}"
+                   min="0" max="100" step="0.1">
+          </td>
+          <td class="text-right" style="color:var(--text-muted);font-size:0.8rem">
+            ${r.commission_pct !== null
+              ? `<button class="btn btn-secondary btn-sm" onclick="SettingsPage.resetAgentRate(${r.client_id}, '${esc(r.client_name)}')" title="Вернуть ставку агента">Сбросить</button>`
+              : 'по умолчанию'}
+          </td>
+        </tr>
+      `).join('');
+
+      Modal.open({
+        title: `Ставки по клиентам — ${esc(agent.name)}`,
+        wide: true,
+        body: `
+          <div class="form-hint" style="margin-bottom:12px">
+            Без своей ставки для клиента действует <strong>${basePct}%</strong> — ставка агента.
+            Пустое поле означает «по умолчанию».
+          </div>
+          ${rates.length === 0
+            ? Table.emptyState('У этого агента ещё нет клиентов с заказами')
+            : `<div class="table-wrapper">
+                 <table class="data-table">
+                   <thead><tr><th>Клиент</th><th class="text-right">Ставка, %</th><th class="text-right"></th></tr></thead>
+                   <tbody>${rows}</tbody>
+                 </table>
+               </div>`}
+        `,
+        footer: `
+          <button class="btn btn-secondary" onclick="Modal.close()">Отмена</button>
+          <button class="btn btn-primary" onclick="SettingsPage.saveAgentRates(${id})">Сохранить</button>
+        `,
+      });
+    } catch (err) {
+      Toast.error(err.message);
+    }
+  },
+
+  /** Сохраняет все изменённые ставки разом: пустое поле — вернуть агентскую. */
+  async saveAgentRates(id) {
+    const inputs = document.querySelectorAll('.agent-rate-input');
+    try {
+      for (const input of inputs) {
+        const raw = input.value.trim();
+        await API.put(`/principals/${id}/rates/${input.dataset.client}`, {
+          commission_pct: raw === '' ? null : Number(raw),
+        });
+      }
+      Toast.success('Ставки сохранены');
+      Modal.close();
+      this.loadPrincipals();
+    } catch (err) {
+      Toast.error(err.message);
+    }
+  },
+
+  async resetAgentRate(clientId, clientName) {
+    try {
+      // clientName приходит из шаблона и экранирован — здесь только для текста
+      const input = document.querySelector(`.agent-rate-input[data-client="${clientId}"]`);
+      if (input) input.value = '';
+      Toast.success(`«${clientName}» вернётся к ставке агента после сохранения`);
+    } catch (err) {
+      Toast.error(err.message);
+    }
   },
 
   async savePrincipal(id) {

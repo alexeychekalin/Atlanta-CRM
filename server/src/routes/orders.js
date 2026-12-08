@@ -5,6 +5,7 @@ const { calculateItems, getVatSettings, calculateVat } = require('../services/pr
 const { normalizeUploadPath } = require('../utils/files');
 const orderNumberOf = require('../services/order-number').orderNumber;
 const { closedAtForSave } = require('../services/order-closed');
+const { agentRate, commissionFor } = require('../services/agent-rate');
 
 const router = express.Router();
 
@@ -196,14 +197,16 @@ router.post('/', auth, async (req, res) => {
     }
 
     const principalResult = await client.query(
-      'SELECT agent_commission_pct FROM principals WHERE id = $1',
+      'SELECT id FROM principals WHERE id = $1',
       [principal_id]
     );
     if (principalResult.rows.length === 0) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'Агент не найден' });
     }
-    const commPct = parseFloat(principalResult.rows[0].agent_commission_pct) || 0;
+    // Ставка — по паре «агент + клиент»: у одного агента с разными
+    // клиентами условия разные. Без своей ставки действует ставка агента.
+    const { pct: commPct } = await agentRate(principal_id, client_id, client);
 
     // Все цены и наценки считает сервер; наценка уровня берётся из БД
     let calculation;
@@ -216,7 +219,7 @@ router.post('/', auth, async (req, res) => {
 
     const vatSettings = await getVatSettings(client);
     const vat = calculateVat(calculation.subtotal, vatSettings);
-    const commissionAmount = Math.round(calculation.subtotal * commPct) / 100;
+    const commissionAmount = commissionFor(calculation.subtotal, commPct);
     const total = calculation.subtotal;
 
     // Номер заказа — по счёту. Дату счёта берём присланную, иначе дату заказа:
@@ -353,7 +356,8 @@ router.put('/:id', auth, async (req, res) => {
     }
 
     const existing = await pgClient.query(
-      `SELECT id, invoice_path, invoice_spec_path, invoice_spec_name, upd_path,
+      `SELECT id, client_id, principal_id, commission_pct,
+              invoice_path, invoice_spec_path, invoice_spec_name, upd_path,
               order_date, invoice_number, invoice_date, status, payment_date, closed_at
          FROM orders WHERE id = $1`,
       [req.params.id]
@@ -364,14 +368,23 @@ router.put('/:id', auth, async (req, res) => {
     }
 
     const principalResult = await pgClient.query(
-      'SELECT agent_commission_pct FROM principals WHERE id = $1',
+      'SELECT id FROM principals WHERE id = $1',
       [principal_id]
     );
     if (principalResult.rows.length === 0) {
       await pgClient.query('ROLLBACK');
       return res.status(400).json({ error: 'Агент не найден' });
     }
-    const commPct = parseFloat(principalResult.rows[0].agent_commission_pct) || 0;
+
+    // Ставку правка НЕ пересчитывает по справочнику: иначе, поменяв условия
+    // агенту, мы бы тихо переписали вознаграждение во всех старых заказах
+    // при первом же сохранении. Берём ту, что уже стоит в заказе; заново
+    // считаем только если сменили агента или клиента — тогда условия новые.
+    const sameAgent = String(existing.rows[0].principal_id) === String(principal_id);
+    const sameClient = String(existing.rows[0].client_id) === String(client_id);
+    const commPct = (sameAgent && sameClient)
+      ? (Number(existing.rows[0].commission_pct) || 0)
+      : (await agentRate(principal_id, client_id, pgClient)).pct;
 
     let calculation;
     try {
@@ -383,7 +396,7 @@ router.put('/:id', auth, async (req, res) => {
 
     const vatSettings = await getVatSettings(pgClient);
     const vat = calculateVat(calculation.subtotal, vatSettings);
-    const commissionAmount = Math.round(calculation.subtotal * commPct) / 100;
+    const commissionAmount = commissionFor(calculation.subtotal, commPct);
     const total = calculation.subtotal;
     const nextInvoicePath = invoice_path !== undefined ? invoice_path : existing.rows[0].invoice_path;
     const nextUpdPath = upd_path !== undefined ? upd_path : existing.rows[0].upd_path;

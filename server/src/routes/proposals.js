@@ -5,6 +5,7 @@ const auth = require('../middleware/auth');
 const { calculateItems, getVatSettings, calculateVat } = require('../services/pricing');
 const { normalizeUploadPath } = require('../utils/files');
 const orderNumberOf = require('../services/order-number').orderNumber;
+const { agentRate, commissionFor } = require('../services/agent-rate');
 const PDFDocument = require('pdfkit');
 const path = require('path');
 const fs = require('fs');
@@ -248,12 +249,10 @@ router.post('/:id/convert', auth, async (req, res) => {
 
     // Считаем суммы
     const subtotal = items.reduce((s, i) => s + parseFloat(i.line_total), 0);
-    let commPct = 0;
-    if (proposal.principal_id) {
-      const pRes = await pgClient.query('SELECT agent_commission_pct FROM principals WHERE id = $1', [proposal.principal_id]);
-      if (pRes.rows.length) commPct = parseFloat(pRes.rows[0].agent_commission_pct) || 0;
-    }
-    const commissionAmount = subtotal * commPct / 100;
+    // Та же ставка, что и в заказе: пара «агент + клиент», иначе ставка
+    // агента. Иначе КП и созданный из него заказ разойдутся в цифрах.
+    const { pct: commPct } = await agentRate(proposal.principal_id, proposal.client_id, pgClient);
+    const commissionAmount = commissionFor(subtotal, commPct);
 
     // Счёт на этом шаге ещё не выставлен: номер заказа — «б/н», потом
     // менеджер впишет счёт, и номер пересоберётся как «1809 от 20.11.2026».
