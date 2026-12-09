@@ -3562,6 +3562,17 @@ input.search-clear-host,
 
 .summary-tile--green .summary-tile__gross { color: var(--accent-teal); }
 
+/* Пояснение под плиткой: цифра честная, но меньше ожидаемой — говорим,
+   почему. Мелким шрифтом и без рамки: это сноска, а не ещё одна цифра. */
+.summary-tile__note {
+  margin-top: 4px;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  color: var(--text-muted);
+}
+
+.summary-tile--blue .summary-tile__note { color: #3b82f6; opacity: 0.9; }
+
 /* === Сворачиваемая панель графиков === */
 .dash-panel {
   margin-bottom: 20px;

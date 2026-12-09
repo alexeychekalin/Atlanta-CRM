@@ -516,3 +516,60 @@ test('диапазон месяца считается по-настоящему
   page.month = null;
   assert.equal(page._monthRangeCaption(), '', 'за всё время границы нет');
 });
+
+// --- Запрос 23: «заказ есть, а денег нигде нет» -----------------------------
+
+test('плитка «В работе» говорит, что часть сделок закроется в другом месяце', async () => {
+  // Ноябрь: сделка заведена 20.11, оплата 08.12. В продажи ноября она
+  // не попала (деньги в декабре), в «В работе» её тоже нет (уже закрыта).
+  // Без пояснения человек видит заказ в списке и не находит ни в одной плитке.
+  const response = {
+    kpi: {
+      total_orders: 1, closed_orders: 0, closed_amount: '0', closed_gross: '0',
+      closed_commission: '0', closed_vat: '0',
+      open_orders: 0, open_amount: '0', open_gross: '0', open_commission: '0',
+      deferred_orders: 1, deferred_amount: '100000.00', deferred_months: 1,
+      deferred_month: '2026-12',
+      new_orders: 1, in_progress_orders: 0, paid_orders: 1, completed_orders: 0,
+      cancelled_orders: 0, total_clients: 1,
+    },
+    monthly: [], recent_orders: [], all_orders: [], unpaid_clients: [], month: '2026-11',
+  };
+
+  const { page } = loadDashboard(response);
+  page.month = '2026-11';
+  await page.renderGeneral();
+  const markup = page._fakeContainer.innerHTML;
+
+  assert.match(markup, /summary-tile__note/, 'пояснение есть');
+  assert.match(markup, /закроется — в декабре 2026/, 'месяц в предложном падеже');
+  // цифры падежей: «сделка закроется», а не «сделка закроются»
+  assert.doesNotMatch(markup, /сделка .* закроются/);
+});
+
+test('пояснение склоняется и не появляется, когда разрыва нет', () => {
+  const { sandbox } = loadDashboard(generalResponse);
+  const T = sandbox.SummaryTiles;
+  const pl = (n, a, b, c) => (n === 1 ? a : (n >= 2 && n <= 4 ? b : c));
+
+  assert.match(T.deferredNote(1, 100000, 'Декабрь 2026', pl), /сделка на .* закроется — в декабре 2026/);
+  assert.match(T.deferredNote(2, 50000, 'Декабрь 2026', pl), /сделки на .* закроются — в декабре 2026/);
+  assert.match(T.deferredNote(5, 250000, 'Январь 2027', pl), /сделок на .* закроются — в январе 2027/);
+  // месяцы закрытия разные — не гадаем, говорим «позже»
+  assert.match(T.deferredNote(3, 90000, '', pl), /закроются — позже/);
+  assert.equal(T.deferredNote(0, 0, '', pl), '', 'нечего пояснять — строки нет');
+
+  // падеж: «декабре», а не «Декабрь»
+  assert.equal(T.inMonth('Декабрь 2026'), 'декабре 2026');
+  assert.equal(T.inMonth('Май 2027'), 'мае 2027');
+  assert.equal(T.inMonth(''), '');
+});
+
+test('сервер считает отложенные сделки по дате закрытия, а не по дате заказа', () => {
+  const dashboard = read('../../server/src/routes/dashboard.js');
+  assert.match(dashboard, /deferred_orders/);
+  assert.match(dashboard, /deferred_amount/);
+  assert.match(dashboard, /deferred_month/);
+  // «за всё время» разрыва не бывает — условие выключается
+  assert.match(dashboard, /: 'FALSE'/);
+});

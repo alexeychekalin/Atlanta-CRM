@@ -39,7 +39,7 @@ const SummaryTiles = {
    * называют, когда спрашивают «на сколько продал». Основная цифра
    * остаётся без НДС, чтобы не смешивать базу и налог.
    */
-  tile({ label, value, sub = '', gross = null, rate = 0, tone = '', icon = '' }) {
+  tile({ label, value, sub = '', note = '', gross = null, rate = 0, tone = '', icon = '' }) {
     const hasGross = gross !== null && gross !== '' && isFinite(Number(gross));
     return `
       <div class="summary-tile${tone ? ` summary-tile--${tone}` : ''}">
@@ -47,8 +47,40 @@ const SummaryTiles = {
         <div class="summary-tile__value">${value}</div>
         ${sub ? `<div class="summary-tile__sub">${sub}</div>` : ''}
         ${hasGross ? `<div class="summary-tile__gross">${this.grossCaption(gross, rate)}</div>` : ''}
+        ${note ? `<div class="summary-tile__note">${note}</div>` : ''}
       </div>
     `;
+  },
+
+  /**
+   * Пояснение под плиткой: «2 сделки закроются позже».
+   * Нужно там, где цифра меньше, чем ждёт человек: сделка есть в списке
+   * заказов месяца, но деньги за неё ушли в месяц закрытия.
+   */
+  deferredNote(count, amount, monthLabel, plural) {
+    if (!count) return '';
+    // Склоняем и существительное, и глагол: «сделка закроется»,
+    // «две сделки закроются». Иначе получается «сделка закроются».
+    const deals = plural ? plural(count, 'сделка', 'сделки', 'сделок') : `${count} сделок`;
+    const verb = count === 1 ? 'закроется' : 'закроются';
+    // «в декабре 2026» — предложный падеж, а не «в Декабрь 2026».
+    const where = monthLabel ? ` — в ${this.inMonth(monthLabel)}` : ' — позже';
+    return `${deals} на ${this.money(amount)} ${verb}${where}`;
+  },
+
+  /**
+   * «Декабрь 2026» → «декабре 2026». Названия месяцев приходят из
+   * PeriodPicker в именительном падеже — в подписи он читается криво.
+   */
+  inMonth(label) {
+    const forms = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне',
+      'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+    const parts = String(label || '').trim().split(/\s+/);
+    const idx = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+      'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь']
+      .findIndex(m => m.toLowerCase() === (parts[0] || '').toLowerCase());
+    if (idx < 0) return label;
+    return [forms[idx], ...parts.slice(1)].join(' ');
   },
 
   /**

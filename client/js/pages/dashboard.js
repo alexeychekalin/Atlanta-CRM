@@ -134,6 +134,23 @@ const DashboardPage = {
       const round2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
       const commissionGross = round2(closedCommission * (1 + vatRate / 100));
       const openGross = Number(kpi.open_gross) || 0;
+
+      // Сделки, заведённые в этом месяце, но закрытые в другом: в продажи
+      // они не попали, в «В работе» их тоже нет — поясняем словами, иначе
+      // человек видит заказ в списке и не находит его ни в одной плитке.
+      const deferredCount = parseInt(kpi.deferred_orders) || 0;
+      const deferredAmount = Number(kpi.deferred_amount) || 0;
+      const deferredMonths = parseInt(kpi.deferred_months) || 0;
+      const deferredNote = deferredCount > 0
+        ? SummaryTiles.deferredNote(
+            deferredCount,
+            deferredAmount,
+            // Если месяц закрытия один — называем его, иначе не гадаем
+            deferredMonths === 1 && kpi.deferred_month
+              ? PeriodPicker.monthLabel(kpi.deferred_month)
+              : '',
+            (n, a, b, c) => this._plural(n, a, b, c))
+        : '';
       // «Ждут закрытия» — сумма долга по клиентам с НДС.
       const unpaidGross = unpaid.reduce((sum, u) => sum + (Number(u.gross) || 0), 0);
       // Если с НДС и без НДС совпали (НДС нигде не заполнен), строка «с НДС»
@@ -177,6 +194,7 @@ const DashboardPage = {
             sub: `${openCount} ${this._plural(openCount, 'сделка', 'сделки', 'сделок')} · ещё ${SummaryTiles.money(Number(kpi.open_commission) || 0)}`,
             gross: grossLine(openAmount, openGross),
             rate: vatRate,
+            note: deferredNote,
             tone: 'blue',
           })}
           ${SummaryTiles.tile({

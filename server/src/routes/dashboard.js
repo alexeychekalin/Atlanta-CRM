@@ -35,6 +35,16 @@ router.get('/', auth, async (req, res) => {
       ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')"
       : '';
 
+    // Заказы, которые числятся за этим месяцем по дате, но закрылись в
+    // другом: деньги ушли в свой месяц, и в плитках они не видны — хотя в
+    // списке заказов лежат. Без пояснения это выглядит как «заказ есть,
+    // а денег нигде нет». При «за всё время» такого разрыва не бывает.
+    const deferredCondition = month
+      ? `${CLOSED_SQL} ${orderPeriod}
+         AND NOT (${CLOSED_AT_SQL} >= $1::date
+                  AND ${CLOSED_AT_SQL} < ($1::date + INTERVAL '1 month'))`
+      : 'FALSE';
+
     // KPI: продажи (закрытые сделки) и работа в процессе.
     const kpiQuery = `
       SELECT
@@ -58,6 +68,12 @@ router.get('/', auth, async (req, res) => {
         COALESCE(SUM(o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100))
           FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_gross,
         COALESCE(SUM(o.commission_amount) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_commission,
+        COUNT(*) FILTER (WHERE ${deferredCondition}) AS deferred_orders,
+        COALESCE(SUM(o.total) FILTER (WHERE ${deferredCondition}), 0) AS deferred_amount,
+        -- Если все такие сделки закрылись в одном месяце, его и назовём;
+        -- иначе честнее сказать «в других месяцах».
+        COUNT(DISTINCT TO_CHAR(${CLOSED_AT_SQL}, 'YYYY-MM')) FILTER (WHERE ${deferredCondition}) AS deferred_months,
+        TO_CHAR(MIN(${CLOSED_AT_SQL}) FILTER (WHERE ${deferredCondition}), 'YYYY-MM') AS deferred_month,
         COUNT(CASE WHEN o.status = 'new' THEN 1 END) as new_orders,
         COUNT(CASE WHEN o.status = 'in_progress' THEN 1 END) as in_progress_orders,
         COUNT(CASE WHEN o.status = 'paid' THEN 1 END) as paid_orders,
