@@ -76,6 +76,9 @@ ufw status
 
 ## Шаг 3. Nginx: два домена, два блока
 
+⚠️ **Этот скрипт запускается один раз.** Шаблоны в нём без SSL — повторный
+запуск после certbot сотрёт сертификат из конфига (подробно в 5.0).
+
 ```bash
 cd /opt/atlanta-crm
 DOMAIN=xn--48-6kcaa8dp1bd.xn--p1ai ./scripts/setup-nginx.sh
@@ -191,46 +194,176 @@ npm run db:catalog-photos   # фото
 
 ## Шаг 5. HTTPS на оба домена
 
-Одной командой на все четыре имени:
+⚠️ **Сначала прочитайте 5.0.** Есть две ловушки, из-за которых HTTPS
+отваливается через день-два после настройки.
+
+### 5.0 Две ловушки
+
+**Ловушка 1. `setup-nginx.sh` сотрёт сертификат.**
+
+`certbot --nginx` правит файлы `/etc/nginx/sites-available/atlanta-*`
+**на месте**: добавляет `listen 443 ssl`, строки `ssl_certificate` и блок
+редиректа с 80 на 443.
+
+А `scripts/setup-nginx.sh` **перегенерирует эти файлы из шаблонов**
+`deploy/nginx/*.conf`, в которых SSL нет вообще (`crm.conf:11` — только
+`listen __LISTEN__`). Запустили скрипт снова — сертификат из конфига пропал,
+HTTPS перестал работать, хотя файлы сертификатов на диске остались.
+
+Поэтому: **`setup-nginx.sh` запускается ДО certbot и больше не запускается.**
+Нужно поправить конфиг после certbot — правьте файлы руками (см. 5.4).
+Если всё же запустили скрипт повторно — просто прогоните certbot заново,
+он найдёт существующий сертификат и вернёт настройки.
+
+**Ловушка 2. Продление ломается молча.**
+
+`certbot renew` идёт по списку доменов из файла сертификата. Если при
+продлении какой-то домен перестал указывать на этот сервер (забыли A-запись,
+сменили хостера), продление **всего** сертификата упадёт, и вы узнаете об
+этом за день до истечения. Проверка заранее — в 5.5.
+
+### 5.1 Установить certbot
 
 ```bash
 apt install -y certbot python3-certbot-nginx
+certbot --version
+```
 
+### 5.2 Сначала dry-run
+
+Проверяет всё, что может упасть, **не расходуя лимит** Let's Encrypt
+(5 неудачных попыток на домен = час ожидания):
+
+```bash
+certbot certonly --nginx --dry-run \
+  -d xn--48-6kcaa8dp1bd.xn--p1ai \
+  -d www.xn--48-6kcaa8dp1bd.xn--p1ai \
+  -d crm.xn--48-6kcaa8dp1bd.xn--p1ai
+```
+
+`The dry run was successful` — можно продолжать. Ошибка — смотрите таблицу в 5.6.
+
+### 5.3 Получить сертификат
+
+```bash
 certbot --nginx \
   -d xn--48-6kcaa8dp1bd.xn--p1ai \
   -d www.xn--48-6kcaa8dp1bd.xn--p1ai \
   -d crm.xn--48-6kcaa8dp1bd.xn--p1ai
 ```
 
-Certbot спросит email, согласие и **редирект HTTP → HTTPS** — выберите
-редирект (вариант 2).
+Certbot спросит:
 
-Сертификат будет один на все три имени. Кириллицу в `-d` **не добавляйте**:
-Let's Encrypt работает только с punycode. Браузер сам покажет кириллический
-адрес — это делает IDN-преобразование в браузере, а не сертификат.
+1. **Email** — для уведомлений об истечении. Указывайте рабочий.
+2. **Согласие с условиями** — `A`.
+3. **Редирект HTTP → HTTPS?** — **выберите редирект (вариант 2)**.
+   Тогда весь `http://` автоматически уедет на `https://`. Это и есть
+   «перенаправлять всё через HTTPS», отдельно ничего настраивать не нужно.
 
-### 5.1 Проверить
+Сертификат будет **один на три имени** — так продление атомарное: либо все
+домены защищены, либо ни один, промежуточных состояний нет.
+
+**Кириллицу в `-d` не добавляйте.** Let's Encrypt работает только с punycode,
+на кириллицу ответит `Invalid identifier`. Браузер сам покажет `атланта48.рф`
+в адресной строке — это IDN-преобразование на стороне браузера, сертификату
+оно не нужно.
+
+### 5.4 Что certbot сделает с конфигами
+
+Посмотрите результат — полезно понимать, что именно появилось:
 
 ```bash
-certbot certificates
-# Certificate Name: xn--48-6kcaa8dp1bd.xn--p1ai
-#   Domains: xn--48-6kcaa8dp1bd.xn--p1ai www.… crm.…
-#   Expiry Date: ... (VALID: 89 days)
-
-curl -sI https://crm.xn--48-6kcaa8dp1bd.xn--p1ai | head -3
-curl -s https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/health   # {"ok":true}
-
-certbot renew --dry-run     # продление работает
+grep -n 'listen\|ssl_certificate\|return 301' /etc/nginx/sites-available/atlanta-crm
 ```
 
-### Если не выдаёт
+Ожидаемо:
+
+```nginx
+listen 443 ssl;                                    # добавлено
+ssl_certificate /etc/letsencrypt/live/.../fullchain.pem;
+ssl_certificate_key /etc/letsencrypt/live/.../privkey.pem;
+include /etc/letsencrypt/options-ssl-nginx.conf;
+ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+...
+server {
+    listen 80;
+    server_name ...;
+    return 301 https://$host$request_uri;           # добавлено
+}
+```
+
+**Если хотите поправить что-то после certbot** — правьте
+`/etc/nginx/sites-available/atlanta-crm` и `atlanta-site` вручную, затем
+`nginx -t && systemctl reload nginx`. **Не** через `setup-nginx.sh`.
+
+Если всё же хотите перегенерировать из шаблона (например, меняете домен) —
+порядок такой:
+
+```bash
+DOMAIN=... ./scripts/setup-nginx.sh    # конфиг заново, без SSL
+certbot --nginx -d ... -d ... -d ...   # сертификат обратно в конфиг
+```
+
+### 5.5 Проверить
+
+```bash
+# сертификат и срок
+certbot certificates
+
+# продление пройдёт?
+certbot renew --dry-run
+
+# редирект работает
+curl -sI http://crm.xn--48-6kcaa8dp1bd.xn--p1ai | head -3
+# HTTP/1.1 301 Moved Permanently
+# Location: https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/
+
+# HTTPS отвечает
+curl -sI https://crm.xn--48-6kcaa8dp1bd.xn--p1ai | head -1     # 200
+curl -s  https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/health   # {"ok":true}
+
+curl -sI https://xn--48-6kcaa8dp1bd.xn--p1ai | head -1        # 200 (сайт)
+```
+
+`certbot renew --dry-run` должен завершиться
+`Congratulations, all simulated renewals succeeded`. Если нет — смотрите 5.6,
+не откладывая: настоящий renew упадёт так же.
+
+### 5.6 Если не выдаёт
 
 | Ошибка | Причина | Что делать |
 |---|---|---|
-| `DNS problem: NXDOMAIN` | нет A-записи для `crm` | добавить запись, подождать TTL |
-| `Timeout during connect` | 80 закрыт | `ufw allow 80`, панель хостера |
+| `DNS problem: NXDOMAIN` | нет A-записи (чаще всего для `crm`) | добавить запись, подождать TTL |
+| `Timeout during connect` | порт 80 закрыт | `ufw allow 80`, панель хостера |
 | `unauthorized` | домен указывает не сюда | `dig +short` — должен быть IP сервера |
-| `Invalid identifier` | передали кириллицу в `-d` | использовать punycode |
+| `Invalid identifier` | кириллица в `-d` | использовать punycode |
+| `too many failed authorizations` | исчерпан лимит | ждать час, в это время — 5.2 dry-run |
+
+Лог с подробностями: `/var/log/letsencrypt/letsencrypt.log`
+
+### 5.7 Продление
+
+Certbot ставит таймер systemd, он продлевает за 30 дней до истечения
+(сертификат живёт 90 дней). Ничего настраивать не нужно, но проверить:
+
+```bash
+systemctl list-timers | grep certbot
+systemctl status certbot.timer --no-pager | head -3
+```
+
+Хук перезагрузки nginx обычно ставится сам (`/etc/letsencrypt/renewal-hooks/deploy/`).
+Если нет — создайте:
+
+```bash
+cat > /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh <<'EOF'
+#!/bin/sh
+systemctl reload nginx
+EOF
+chmod +x /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+```
+
+Без хука сертификат обновится на диске, но nginx продолжит отдавать старый —
+и через 90 дней браузер начнёт ругаться на истёкший.
 
 ---
 
@@ -399,11 +532,13 @@ nginx -t && systemctl reload nginx
 6. Сайт: build.py --domain https://xn--48-6kcaa8dp1bd.xn--p1ai --publish /var/www/atlanta --prune
 7. content.json: form_endpoint → https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads
 8. Пересобрать сайт
-9. certbot --nginx -d <3 punycode-имени>
-10. .env: COOKIE_SECURE=true, CRM_PUBLIC_URL, CORS_ORIGINS (всё punycode)
-11. restart atlanta-crm
-12. Проверить: вход, F5, сайт, форма → CRM → Telegram, загрузка файла
-13. Через день-два: закрыть 8080, редирект
+9. certbot certonly --nginx --dry-run -d <3 punycode-имени>
+10. certbot --nginx -d <3 punycode-имени>   (с редиректом HTTP→HTTPS)
+11. .env: COOKIE_SECURE=true, CRM_PUBLIC_URL, CORS_ORIGINS (всё punycode)
+12. restart atlanta-crm
+13. Проверить: вход, F5, сайт, форма → CRM → Telegram, загрузка файла
+14. certbot renew --dry-run + хук reload nginx
+15. Через день-два: закрыть 8080, редирект
 ```
 
 ---
@@ -433,6 +568,20 @@ nginx -t && systemctl reload nginx
 
 **Открыть сайт по `http://` после certbot и удивиться редиректу.** Это норма:
 certbot по умолчанию ставит редирект HTTP → HTTPS на все домены сертификата.
+
+**Запустить `setup-nginx.sh` после certbot.** Скрипт перегенерирует конфиг из
+шаблона, где нет `listen 443 ssl` и `ssl_certificate`. HTTPS отвалится, файлы
+сертификата останутся на диске. Лечение: `certbot --nginx -d … -d … -d …`
+заново (он найдёт существующий сертификат и вернёт строки в конфиг).
+
+**Не проверить `certbot renew --dry-run`.** Продление может падать из-за
+одного домена из трёх (например, `www` перестал указывать на сервер). Вы
+узнаете об этом за день до истечения, когда браузеры начнут ругаться.
+Прогоняйте dry-run сразу после настройки и раз в пару месяцев.
+
+**Забыть хук reload nginx.** Сертификат обновится на диске, но nginx будет
+отдавать старый до ручного `systemctl reload`. Проверьте
+`/etc/letsencrypt/renewal-hooks/deploy/`.
 
 ---
 
