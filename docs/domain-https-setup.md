@@ -1,49 +1,65 @@
-# Домен и HTTPS для CRM «Атланта»
+# Домен и HTTPS: атланта48.рф + crm.атланта48.рф
 
-Система развёрнута и работает на `http://<IP>:8080`. Ниже — как перевести её
-на `https://crm.домен.ru`.
+Система развёрнута и работает на `http://<IP>:8080`. Переводим:
 
-**Что НЕ нужно менять:** код клиента. Он ходит в API относительными путями
-(`baseUrl: '/api'` в `client/js/api.js`), поэтому за прокси работает на любом
-домене. Правок в JS нет.
+| Что | Адрес |
+|---|---|
+| Сайт-витрина | `https://атланта48.рф` |
+| CRM | `https://crm.атланта48.рф` |
 
-**Что меняется:** nginx (порт 8080 → 80/443 + `server_name`), два значения в
-`.env`, DNS и сертификат.
+Домен кириллический (IDN), поэтому в конфигах и командах нужен **punycode**:
+
+| Читается | Punycode (для nginx/DNS/команд) |
+|---|---|
+| `атланта48.рф` | `xn--48-6kcaa8dp1bd.xn--p1ai` |
+| `www.атланта48.рф` | `www.xn--48-6kcaa8dp1bd.xn--p1ai` |
+| `crm.атланта48.рф` | `crm.xn--48-6kcaa8dp1bd.xn--p1ai` |
+
+Проверено двумя способами (`node domainToASCII` и `python3 encode('idna')`) —
+совпадает. Если сомневаетесь, пересчитайте:
+
+```bash
+node -e "console.log(require('url').domainToASCII('crm.атланта48.рф'))"
+```
+
+**Код клиента менять не нужно:** он ходит в API относительными путями
+(`baseUrl: '/api'`), за прокси работает на любом домене. **Ссылки на файлы в
+базе менять не нужно:** они относительные (`/uploads/...`).
 
 ---
 
 ## Шаг 1. DNS
 
-У регистратора (или в панели хостера) создайте A-запись:
+У регистратора создайте **четыре** A-записи на IP нового сервера:
 
 | Тип | Имя | Значение | TTL |
 |---|---|---|---|
-| A | `crm` | `IP_НОВОГО_СЕРВЕРА` | 300 |
+| A | `@` | `IP_СЕРВЕРА` | 300 |
+| A | `www` | `IP_СЕРВЕРА` | 300 |
+| A | `crm` | `IP_СЕРВЕРА` | 300 |
+| A | `*` | `IP_СЕРВЕРА` | 300 |
 
-Получится `crm.ваш-домен.ru`. Если нужен и корневой домен — отдельные записи:
+Зачем `*` (wildcard): кириллические домены часто приходят и в punycode-виде
+(`xn--48-6kcaa8dp1bd.xn--p1ai`), и как транслит. Wildcard ловит все варианты
+и снимает половину проблем с IDN.
 
-| A | `@` | IP | 300 |
-| A | `www` | IP | 300 |
+⚠️ **Не пропустите `crm`** — это самый частый промах. Без него `crm.атланта48.рф`
+не откроется вообще, а certbot не выдаст на него сертификат.
 
-**Приоритет — TTL 300 на время настройки.** Пока не убедитесь, что всё
-работает, не ставьте час: иначе при ошибке ждать переключения будете час.
-
-Проверка, что запись разошлась:
+Проверка (дождитесь правильного ответа, прежде чем идти дальше):
 
 ```bash
-dig +short crm.ваш-домен.ru
-# должен вернуть IP нового сервера
-
-# то же снаружи, мимо кэша
-dig +short @8.8.8.8 crm.ваш-домен.ru
+for h in xn--48-6kcaa8dp1bd.xn--p1ai www.xn--48-6kcaa8dp1bd.xn--p1ai crm.xn--48-6kcaa8dp1bd.xn--p1ai; do
+  echo -n "$h -> "; dig +short @8.8.8.8 "$h"
+done
 ```
 
-⏳ **Не переходите к шагу 3, пока `dig` не покажет правильный IP.** Certbot
-проверяет домен снаружи: если DNS ещё не разошёлся, сертификат не выдадут.
+Нужен один и тот же `IP_СЕРВЕРА` во всех трёх строках. TTL 300 на время
+настройки — вернёте час позже.
 
 ---
 
-## Шаг 2. Открыть порты
+## Шаг 2. Ports
 
 ```bash
 ufw allow 80/tcp
@@ -51,253 +67,289 @@ ufw allow 443/tcp
 ufw status
 ```
 
-Порт 8080 пока **не закрывайте** — он понадобится как запасной вход, если
-что-то пойдёт не так. Закроете в конце, в шаге 7.
+Если firewall настраивается в панели хостера — откройте 80 и 443 там.
+**Certbot без открытого 80 не пройдёт проверку домена.**
 
-Если firewall настраивается в панели хостера — откройте 80 и 443 там же.
+Порт 8080 пока не закрывайте: понадобится как запасной вход.
 
 ---
 
-## Шаг 3. Переключить nginx на домен
+## Шаг 3. Nginx: два домена, два блока
 
 ```bash
 cd /opt/atlanta-crm
-DOMAIN=ваш-домен.ru NO_SITE=1 ./scripts/setup-nginx.sh
+DOMAIN=xn--48-6kcaa8dp1bd.xn--p1ai ./scripts/setup-nginx.sh
 ```
 
-Что сделает скрипт:
+Скрипт создаст два `server`-блока:
 
-- сгенерирует `/etc/nginx/sites-available/atlanta-crm` с `listen 80` и
-  `server_name crm.ваш-домен.ru`
-- пропишет `proxy_pass http://127.0.0.1:3000`
-- удалит `sites-enabled/default`
-- проверит `nginx -t` и **только после успеха** перезагрузит nginx
+| Файл | `server_name` | Куда |
+|---|---|---|
+| `sites-available/atlanta-site` | `xn--48-6kcaa8dp1bd.xn--p1ai www.…` | `root /var/www/atlanta` |
+| `sites-available/atlanta-crm` | `crm.xn--48-6kcaa8dp1bd.xn--p1ai` | `proxy_pass 127.0.0.1:3000` |
 
-`NO_SITE=1` — потому что сайта-витрины у вас нет. Без него скрипт создаст ещё
-один `server`-блок на `:80` с `root /var/www/atlanta`, которого не существует,
-и голый IP начнёт отдавать 404 вместо CRM.
+Порт CRM при этом меняется: было `listen 8080`, станет `listen 80`.
 
-⚠️ **Порт 8080 после этого перестанет работать** — CRM теперь слушает 80.
-Если нужен и он, добавьте вручную (шаг 3.1).
+### 3.1 Прописать punycode вручную в оба конфига
 
-### 3.1 Оставить 8080 как запасной вход (по желанию)
+Скрипт подставляет `DOMAIN` как есть. Для IDN надёжнее вписать оба варианта —
+и punycode, и кириллицу — `nginx` поддерживает перечисление через пробел:
 
 ```bash
 nano /etc/nginx/sites-available/atlanta-crm
 ```
 
-В блоке `server` добавьте две строки:
+```nginx
+server {
+    listen 80;
+    listen [::]:80;
+    server_name crm.xn--48-6kcaa8dp1bd.xn--p1ai crm.атланта48.рф;
+
+    client_max_body_size 50m;
+    ...
+}
+```
+
+То же для сайта:
 
 ```nginx
-listen 80;
-listen 8080;          # ← добавить
-listen [::]:80;
+server_name xn--48-6kcaa8dp1bd.xn--p1ai www.xn--48-6kcaa8dp1bd.xn--p1ai
+            атланта48.рф www.атланта48.рф;
 ```
 
-Затем:
-
-```bash
-nginx -t && systemctl reload nginx
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/api/health   # 200
-```
+`nginx -t` понимает UTF-8 в `server_name`, но punycode надёжнее: браузер
+всегда присылает `Host` в punycode, а кириллица — лишь дополнительная любезность
+для читаемости.
 
 ### 3.2 Проверить
 
 ```bash
 nginx -t
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: crm.ваш-домен.ru' http://127.0.0.1/api/health
-# ждём 200
-
-curl -s -I http://crm.ваш-домен.ru | head -3
-# ждём HTTP/1.1 200 или 302
+curl -s -o /dev/null -w 'CRM: %{http_code}\n' -H 'Host: crm.xn--48-6kcaa8dp1bd.xn--p1ai' http://127.0.0.1/api/health
 ```
 
-Если `curl` по домену не отвечает, а с `Host:` — отвечает, значит DNS ещё не
-разошёлся. Подождите.
+Если `301`, проверьте, не осталось ли в конфиге старого блока на 8080.
 
 ---
 
-## Шаг 4. HTTPS
+## Шаг 4. Сайт-витрина
+
+Сайт живёт в этом же репозитории (`site/`), собирается из каталога CRM.
+
+```bash
+cd /opt/atlanta-crm
+python3 site/build.py --domain https://xn--48-6kcaa8dp1bd.xn--p1ai \
+  --publish /var/www/atlanta --prune
+```
+
+⚠️ **`--domain` — только punycode.** Это значение уходит в `canonical`,
+`og:url` и `sitemap.xml`. Кириллица внутри XML-файла допустима, но некоторые
+валидаторы и поисковые роботы ожидают ASCII. Punycode безопаснее.
+
+### 4.1 Обязательно: правка приёмника заявок
+
+Форма на сайте шлёт заявки в CRM. Адрес прописан в `site/content.json`:
+
+```bash
+grep form_endpoint site/content.json
+# "form_endpoint": "https://crm.atlanta.ru/api/public/leads"   ← старый домен!
+```
+
+**Пока не поправите — форма не заработает**: она будет стучаться в
+несуществующий `crm.atlanta.ru`.
+
+```bash
+nano site/content.json
+```
+
+```json
+"form_endpoint": "https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads",
+```
+
+Затем пересоберите сайт (повторите шаг 4).
+
+Проверка, что в собранном HTML подставился новый адрес:
+
+```bash
+grep -o 'data-endpoint="[^"]*"' /var/www/atlanta/index.html | head -2
+```
+
+Должно быть `https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads`.
+
+### 4.2 Фото и картинки
+
+Если каталог компонентов с фото ещё не залит в CRM, витрина соберётся без
+картинок. Это отдельная задача:
+
+```bash
+cd /opt/atlanta-crm/server
+npm run db:catalog          # каталог компонентов
+npm run db:catalog-photos   # фото
+```
+
+---
+
+## Шаг 5. HTTPS на оба домена
+
+Одной командой на все четыре имени:
 
 ```bash
 apt install -y certbot python3-certbot-nginx
-certbot --nginx -d crm.ваш-домен.ru
+
+certbot --nginx \
+  -d xn--48-6kcaa8dp1bd.xn--p1ai \
+  -d www.xn--48-6kcaa8dp1bd.xn--p1ai \
+  -d crm.xn--48-6kcaa8dp1bd.xn--p1ai
 ```
 
-Certbot спросит:
+Certbot спросит email, согласие и **редирект HTTP → HTTPS** — выберите
+редирект (вариант 2).
 
-1. **Email** — для уведомлений об истечении сертификата.
-2. **Согласие с условиями** — `A`.
-3. **Редирект HTTP → HTTPS?** — **выберите редирект (2)**. Тогда `http://`
-   будет перенаправляться на `https://` автоматически.
+Сертификат будет один на все три имени. Кириллицу в `-d` **не добавляйте**:
+Let's Encrypt работает только с punycode. Браузер сам покажет кириллический
+адрес — это делает IDN-преобразование в браузере, а не сертификат.
 
-Сертификат продлевается сам: certbot ставит таймер systemd. Проверить:
+### 5.1 Проверить
 
 ```bash
-systemctl list-timers | grep certbot
-certbot certificates          # срок действия
+certbot certificates
+# Certificate Name: xn--48-6kcaa8dp1bd.xn--p1ai
+#   Domains: xn--48-6kcaa8dp1bd.xn--p1ai www.… crm.…
+#   Expiry Date: ... (VALID: 89 days)
+
+curl -sI https://crm.xn--48-6kcaa8dp1bd.xn--p1ai | head -3
+curl -s https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/health   # {"ok":true}
+
+certbot renew --dry-run     # продление работает
 ```
 
-Тестовая проверка продления (ничего не ломает):
-
-```bash
-certbot renew --dry-run
-```
-
-### Если домен не один
-
-```bash
-certbot --nginx -d crm.ваш-домен.ru -d ваш-домен.ru -d www.ваш-домен.ru
-```
-
-Все домены должны уже указывать на этот сервер.
-
-### Если сертификат не выдали
+### Если не выдаёт
 
 | Ошибка | Причина | Что делать |
 |---|---|---|
-| `DNS problem: NXDOMAIN` | записи нет | проверить A-запись у регистратора |
-| `Timeout during connect` | порт 80 закрыт | `ufw allow 80/tcp`, проверить firewall хостера |
-| `unauthorized` | домен указывает не сюда | `dig +short домен` — должен быть этот IP |
-| `too many failed` | лимит Let's Encrypt | подождать час |
-
-Подробности: `/var/log/letsencrypt/letsencrypt.log`
+| `DNS problem: NXDOMAIN` | нет A-записи для `crm` | добавить запись, подождать TTL |
+| `Timeout during connect` | 80 закрыт | `ufw allow 80`, панель хостера |
+| `unauthorized` | домен указывает не сюда | `dig +short` — должен быть IP сервера |
+| `Invalid identifier` | передали кириллицу в `-d` | использовать punycode |
 
 ---
 
-## Шаг 5. Обновить `.env` — критичный шаг
+## Шаг 6. `.env` — три строки
 
 ```bash
 nano /opt/atlanta-crm/server/.env
 ```
 
-Добавьте или измените три строки:
-
 ```ini
-# cookie сессии только по HTTPS
+# cookie только по HTTPS — ставить ТОЛЬКО после работающего сертификата
 COOKIE_SECURE=true
 
 # ссылка «Открыть заявку в CRM» в Telegram-уведомлениях
-CRM_PUBLIC_URL=https://crm.ваш-домен.ru
+CRM_PUBLIC_URL=https://crm.xn--48-6kcaa8dp1bd.xn--p1ai
 
-# если сайт-витрина на другом домене и шлёт заявки сюда:
-CORS_ORIGINS=https://ваш-домен.ru,https://www.ваш-домен.ru
+# сайт и CRM на разных доменах — форма заявки шлёт POST с сайта
+CORS_ORIGINS=https://xn--48-6kcaa8dp1bd.xn--p1ai,https://www.xn--48-6kcaa8dp1bd.xn--p1ai
 ```
-
-Затем:
 
 ```bash
 systemctl restart atlanta-crm
-sleep 2
-systemctl is-active atlanta-crm
+sleep 2 && systemctl is-active atlanta-crm
 ```
 
-### Что делает каждая
+### Почему `CORS_ORIGINS` здесь обязателен
 
-**`COOKIE_SECURE=true`** — сессионная cookie (`atlanta_token`) уходит только
-по HTTPS. Без этого браузер отправит её и по `http://`, где её может перехватить
-кто угодно в той же сети. `app.set('trust proxy', 1)` уже включён
-(`TRUST_PROXY=true`), поэтому приложение корректно видит, что запрос пришёл по
-HTTPS.
+Приложение разрешает запросы с того же хоста автоматически
+(`server/src/index.js:56-70`):
 
-⚠️ **Ставится только после работающего HTTPS.** Если выставить раньше,
-cookie помечается `Secure`, браузер её не сохранит по `http://`, и вход будет
-молча не работать: форма отправляется, а сессии нет.
+```js
+let sameHost = false;
+try { sameHost = new URL(origin).host === req.headers.host; } catch {}
+if (sameHost || extraOrigins.includes(origin)) { ... allow ... }
+```
 
-**`CRM_PUBLIC_URL`** — подставляется в Telegram-уведомление о заявке как
-ссылка на карточку в CRM (`services/lead-notify.js`). Без него в сообщении
-будет просто «Раздел «Заявки» в CRM» без ссылки.
+Сайт (`атланта48.рф`) и CRM (`crm.атланта48.рф`) — **разные хосты**. Без
+`CORS_ORIGINS` браузер отрежет ответ формы, и заявка «не отправится» без
+внятной ошибки.
 
-**`CORS_ORIGINS`** — нужно, только если форма заявки живёт на другом домене
-(сайт-витрина). Приложение разрешает запросы с того же хоста автоматически
-(`server/src/index.js:56-70`), так что для одной только CRM эта строка не нужна.
+⚠️ **В `CORS_ORIGINS` пишите punycode, а не кириллицу.** Браузер в заголовке
+`Origin` присылает ASCII-форму: `https://xn--48-6kcaa8dp1bd.xn--p1ai`.
+Сравнение идёт строками, поэтому кириллица в списке не совпадёт.
+
+### Почему `COOKIE_SECURE` только после HTTPS
+
+Если выставить раньше, cookie помечается `Secure`, браузер её не сохранит
+по `http://`, и вход будет молча не работать: форма уходит, ответ 200, сессии нет.
 
 ---
 
-## Шаг 6. Проверить всё
+## Шаг 7. Проверка целиком
 
-### 6.1 Редирект
-
-```bash
-curl -sI http://crm.ваш-домен.ru | head -3
-# HTTP/1.1 301 Moved Permanently
-# Location: https://crm.ваш-домен.ru/
-```
-
-### 6.2 HTTPS
+### 7.1 Сайт
 
 ```bash
-curl -sI https://crm.ваш-домен.ru | head -3
-curl -s https://crm.ваш-домен.ru/api/health      # {"ok":true}
+curl -sI https://xn--48-6kcaa8dp1bd.xn--p1ai | head -3
+curl -s https://xn--48-6kcaa8dp1bd.xn--p1ai | grep -o '<title>[^<]*</title>'
 ```
 
-Проверьте сертификат в браузере: замочек, издатель Let's Encrypt, срок.
+Откройте в браузере `https://атланта48.рф` — сайт открывается, замочек есть.
 
-### 6.3 Вход и сессия
+### 7.2 CRM
 
-Откройте `https://crm.ваш-домен.ru` в браузере и войдите.
+Откройте `https://crm.атланта48.рф`:
 
 - [ ] Вход проходит
-- [ ] После F5 сессия сохраняется (значит cookie с `Secure` работает)
-- [ ] В DevTools → Application → Cookies: `atlanta_token`, флаг **Secure**,
-      **HttpOnly** стоит
+- [ ] После F5 сессия сохраняется (значит `Secure`-cookie работает)
+- [ ] DevTools → Application → Cookies: `atlanta_token`, флаги **Secure** и **HttpOnly**
+- [ ] Дашборд, заказы, клиенты, компоненты — данные на месте
+- [ ] Фото и УПД открываются (ссылки относительные, домен не влияет)
 
-Если браузер не сохраняет cookie — почти всегда `COOKIE_SECURE=true` при
-незакрытом HTTPS. Проверьте, что `https://` реально открывается.
+### 7.3 Форма заявки — главная проверка интеграции
 
-### 6.4 Загрузка файлов
+Откройте сайт, заполните форму заявки (имя + телефон) и отправьте.
 
-Загрузите фото в карточку клиента или компонента. Работает — `client_max_body_size`
-в порядке (в шаблоне 50 МБ).
+- [ ] На сайте: «Заявка отправлена»
+- [ ] В CRM → «Заявки» появилась новая запись
+- [ ] В Telegram пришло уведомление **со ссылкой на карточку**
 
-### 6.5 Telegram
+Если в браузере ошибка CORS — проверьте `CORS_ORIGINS` (пункт 6).
+Если «Заявка отправлена», но в CRM пусто — смотрите `journalctl -u atlanta-crm -n 30`.
+
+Проверка без браузера:
+
+```bash
+curl -X POST https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Проверка домена","phone":"+7 900 000-00-00","message":"тест"}'
+# {"ok":true,"id":N}
+```
+
+### 7.4 Telegram
 
 ```bash
 cd /opt/atlanta-crm/server
 sudo -u www-data npm run telegram:check -- --send
 ```
 
-В сообщении должна быть ссылка `https://crm.ваш-домен.ru/#leads/...`, а не
-просто текст. Не появилась — `CRM_PUBLIC_URL` не подхватился, проверьте `.env`
-и перезапуск.
+В сообщении должна быть ссылка `https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/#leads/…`.
 
-### 6.6 Заявка с сайта (если есть форма на витрине)
+### 7.5 Загрузка файла
 
-```bash
-curl -X POST https://crm.ваш-домен.ru/api/public/leads \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Проверка домена","phone":"+7 900 000-00-00","message":"тест"}'
-# {"ok":true,"id":N}
-```
-
-Если форма на другом домене и падает с CORS — добавьте домен в `CORS_ORIGINS`.
+Загрузите фото в карточку клиента. Работает — `client_max_body_size` (50 МБ)
+в порядке.
 
 ---
 
-## Шаг 7. Убрать старые входы
-
-Убедившись, что домен работает стабильно (день-два):
+## Шаг 8. Убрать старые входы (через день-два)
 
 ```bash
-# закрыть 8080
 ufw delete allow 8080/tcp
 
-# если оставляли listen 8080 — убрать из конфига
-nano /etc/nginx/sites-available/atlanta-crm
-# удалить строку: listen 8080;
-nginx -t && systemctl reload nginx
-```
-
-По IP сервер теперь отдаст CRM только по домену. Это правильно: один вход,
-одна точка правды.
-
-Если нужен редирект со старого адреса на новый — добавьте отдельный блок:
-
-```bash
+# редирект со старого IP:8080 на новый домен
 cat > /etc/nginx/sites-available/crm-redirect <<'EOF'
 server {
     listen 8080;
-    return 301 https://crm.ваш-домен.ru$request_uri;
+    server_name _;
+    return 301 https://crm.xn--48-6kcaa8dp1bd.xn--p1ai$request_uri;
 }
 EOF
 ln -sf /etc/nginx/sites-available/crm-redirect /etc/nginx/sites-enabled/
@@ -306,109 +358,93 @@ nginx -t && systemctl reload nginx
 
 ---
 
-## Пути: что где лежит после переезда на домен
+## Пути: что меняется, а что нет
 
-Вопрос «правильные пути» — уточню, что именно меняется, а что нет.
+### Не меняется
 
-### Не меняется ничего
+| Что | Значение |
+|---|---|
+| Код приложения | `/opt/atlanta-crm` |
+| `.env` | `/opt/atlanta-crm/server/.env` |
+| `uploads` | `/opt/atlanta-crm/server/uploads` |
+| Ссылки на файлы в БД | `/uploads/images/...` — относительные |
+| Клиентский код | `baseUrl: '/api'` — относительный |
 
-| Что | Значение | Почему |
-|---|---|---|
-| `ROOT` приложения | `/opt/atlanta-crm` | домен на это не влияет |
-| `.env` | `/opt/atlanta-crm/server/.env` | тот же |
-| `uploads` | `/opt/atlanta-crm/server/uploads` | тот же |
-| Ссылки на файлы в БД | `/uploads/images/...` | **относительные**, работают на любом домене |
-| Код клиента | `baseUrl: '/api'` | относительный, менять не надо |
-
-Ссылки на файлы в базе хранятся как `/uploads/drawings/abc.pdf` — без домена
-и порта. Поэтому после переезда на `https://crm.домен.ru` все старые фото,
-чертежи и УПД открываются как есть, без миграции данных.
+Фото, чертежи и УПД откроются на новом домене без миграции данных: в базе
+нет ни домена, ни порта. Исключения — `gisp_url` и `site` у клиентов: они ведут
+во внешний интернет и трогать их нельзя.
 
 ### Меняется
 
 | Что | Было | Стало |
 |---|---|---|
-| Точка входа | `http://IP:8080` | `https://crm.домен.ru` |
-| Конфиг nginx | `sites-available/atlanta-crm` с `listen 8080` | тот же файл, `listen 80` + `server_name` |
-| Путь сайта | — | `/var/www/atlanta` (только если есть витрина) |
-| Сайт-витрина в nginx | — | `sites-available/atlanta-site`, `root /var/www/atlanta` |
-
-### Если есть сайт-витрина
-
-Тогда домены распределяются так:
-
-| Домен | Куда | Конфиг |
-|---|---|---|
-| `ваш-домен.ru` | `/var/www/atlanta` (статика) | `atlanta-site` |
-| `crm.ваш-домен.ru` | `127.0.0.1:3000` (CRM) | `atlanta-crm` |
-
-Пересобрать и выложить сайт:
-
-```bash
-cd /opt/atlanta-crm
-python3 site/build.py --domain https://ваш-домен.ru --publish /var/www/atlanta
-```
-
-И запускать `setup-nginx.sh` **без** `NO_SITE=1`:
-
-```bash
-DOMAIN=ваш-домен.ru ./scripts/setup-nginx.sh
-```
+| Вход в CRM | `http://IP:8080` | `https://crm.атланта48.рф` |
+| Сайт | — | `https://атланта48.рф`, файлы в `/var/www/atlanta` |
+| nginx CRM | `listen 8080` | `listen 80` + `server_name crm.…` |
+| nginx сайт | — | `listen 80` + `server_name атланта48.рф` |
+| `form_endpoint` | `crm.atlanta.ru` | `crm.xn--48-6kcaa8dp1bd.xn--p1ai` |
+| `site.domain` | `https://atlanta.ru` | `https://xn--48-6kcaa8dp1bd.xn--p1ai` |
+| `.env` | — | `COOKIE_SECURE`, `CRM_PUBLIC_URL`, `CORS_ORIGINS` |
 
 ---
 
 ## Порядок целиком
 
 ```
-1. A-запись crm → IP нового сервера, TTL 300
-2. Подождать, пока dig покажет новый IP
+1. DNS: @ / www / crm / * → IP, TTL 300
+2. Ждать, пока dig покажет IP (мимо кэша, через 8.8.8.8)
 3. ufw allow 80, 443
-4. DOMAIN=ваш-домен.ru NO_SITE=1 ./scripts/setup-nginx.sh
-5. certbot --nginx -d crm.ваш-домен.ru   (с редиректом HTTP→HTTPS)
-6. .env: COOKIE_SECURE=true, CRM_PUBLIC_URL=https://crm.ваш-домен.ru
-7. systemctl restart atlanta-crm
-8. Проверить: вход, F5, загрузка файла, Telegram
-9. Через день-два: закрыть 8080
+4. DOMAIN=xn--48-6kcaa8dp1bd.xn--p1ai ./scripts/setup-nginx.sh
+5. Вписать punycode + кириллицу в server_name обоих конфигов
+6. Сайт: build.py --domain https://xn--48-6kcaa8dp1bd.xn--p1ai --publish /var/www/atlanta --prune
+7. content.json: form_endpoint → https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads
+8. Пересобрать сайт
+9. certbot --nginx -d <3 punycode-имени>
+10. .env: COOKIE_SECURE=true, CRM_PUBLIC_URL, CORS_ORIGINS (всё punycode)
+11. restart atlanta-crm
+12. Проверить: вход, F5, сайт, форма → CRM → Telegram, загрузка файла
+13. Через день-два: закрыть 8080, редирект
 ```
 
 ---
 
 ## Частые ошибки
 
-**`COOKIE_SECURE=true` до HTTPS.** Вход «не работает»: форма отправляется,
-ответ 200, а сессии нет. Верните `false`, настройте HTTPS, поставьте `true`.
+**Пропустить A-запись для `crm`.** Самая частая. `crm.атланта48.рф` не
+откроется, certbot не выдаст сертификат. Проверьте `dig +short crm.…` первым делом.
 
-**Забыть `NO_SITE=1`, когда витрины нет.** Скрипт создаст `server`-блок на
-`:80` с `root /var/www/atlanta`, которого не существует. Голый IP начнёт
-отдавать 404 вместо CRM.
+**Кириллица в `CORS_ORIGINS`.** Браузер шлёт `Origin` в punycode, сравнение
+строковое — кириллический вариант не совпадёт. Форма будет падать с CORS.
 
-**Certbot до того, как DNS разошёлся.** `Timeout during connect` или
-`unauthorized`. Всегда проверяйте `dig +short` перед запуском.
+**Кириллица в `-d` у certbot.** Let's Encrypt принимает только ASCII. Ошибка
+`Invalid identifier`.
 
-**Порт 80 закрыт файрволом хостера.** Certbot не пройдёт проверку. `ufw` мало —
-посмотрите панель хостера.
+**Забыть `form_endpoint`.** В `content.json` до сих пор `crm.atlanta.ru`.
+Форма шлёт заявки в никуда, на сайте при этом может быть «Заявка отправлена»
+(зависит от сборки) — потерянные заявки.
 
-**Ждать час из-за TTL 3600.** Всегда ставьте 300 на время настройки.
+**`COOKIE_SECURE=true` до HTTPS.** Вход «не работает», ответы 200, сессии нет.
 
-**Менять ссылки на файлы в базе.** Не нужно: они относительные. Если кто-то
-уже прописал абсолютные URL с IP — вот тогда нужна миграция, и это отдельная
-задача (и в текущей схеме таких полей нет, кроме `gisp_url` и `site`, которые
-ведут наружу и трогать их нельзя).
+**`--domain` в build.py с кириллицей.** Уйдёт в `sitemap.xml` и `canonical`.
+Работает, но поисковики предпочитают ASCII — используйте punycode.
 
-**Забыть про сайт-витрину в `CORS_ORIGINS`.** Форма заявки на `ваш-домен.ru`
-не сможет отправить POST в `crm.ваш-домен.ru`. Добавьте домен в список.
+**Забыть пересобрать сайт после правки `content.json`.** Сборка полностью
+перезаписывает `site/dist`; без пересборки на сайте останется старый endpoint.
+
+**Открыть сайт по `http://` после certbot и удивиться редиректу.** Это норма:
+certbot по умолчанию ставит редирект HTTP → HTTPS на все домены сертификата.
 
 ---
 
-## Что проверить через неделю
+## Через неделю
 
 ```bash
-certbot renew --dry-run                            # продление работает
-systemctl list-timers | grep certbot               # таймер жив
-curl -sI https://crm.ваш-домен.ru | head -1        # 200
+certbot renew --dry-run
+systemctl list-timers | grep certbot
+curl -sI https://crm.xn--48-6kcaa8dp1bd.xn--p1ai | head -1     # 200
+curl -sI https://xn--48-6kcaa8dp1bd.xn--p1ai | head -1         # 200
+grep -o 'data-endpoint="[^"]*"' /var/www/atlanta/index.html    # новый endpoint
 ```
 
-Сертификат Let's Encrypt живёт 90 дней и продлевается автоматически за 30 до
-истечения. Если таймер не сработает — сайт отвалится по HTTPS, но по HTTP
-останется доступен. Поэтому `certbot renew --dry-run` стоит прогнать заранее,
-а не в день истечения.
+Сертификат живёт 90 дней и продлевается за 30 до истечения таймером systemd.
+Прогоните `--dry-run` заранее, а не в день истечения.
