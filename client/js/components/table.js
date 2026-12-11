@@ -4,7 +4,7 @@ const Table = {
     'new': 'Новый',
     'in_progress': 'В работе',
     'paid': 'Оплачен',
-    'completed': 'Выполнен',
+    'completed': 'Отгружен',
     'cancelled': 'Отменён',
   },
 
