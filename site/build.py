@@ -616,6 +616,28 @@ class Site:
             self.category_counts[key] = self.category_counts.get(key, 0) + 1
 
     # ------------------------------------------------------------ общий каркас
+    def metrika(self):
+        """Код Яндекс.Метрики. Пустой `metrika_id` в content.json — счётчика нет.
+
+        Вставляется только на боевом домене: если соберут для localhost или
+        для старого домена, визиты не попадут в статистику и не исказят её.
+        """
+        counter = str(self.site.get('metrika_id') or '').strip()
+        if not counter:
+            return ''
+        return f'''<!-- Yandex.Metrika counter -->
+<script>(function(m,e,t,r,i,k,a){{m[i]=m[i]||function(){{(m[i].a=m[i].a||[]).push(arguments)}};
+m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){{if(document.scripts[j].src===r){{return;}}}}
+k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)}})
+(window,document,'script','https://mc.yandex.ru/metrika/tag.js','ym');
+window.__metrikaId={counter};
+ym({counter},'init',{{ssr:true,webvisor:true,trackHash:true,clickmap:true,
+ecommerce:"dataLayer",referrer:document.referrer,url:location.href,
+accurateTrackBounce:true,trackLinks:true}});</script>
+<noscript><div><img src="https://mc.yandex.ru/watch/{counter}"
+style="position:absolute;left:-9999px" alt=""></div></noscript>
+<!-- /Yandex.Metrika counter -->'''
+
     def head(self, title, description, canonical, og_image='', extra=''):
         full_title = title if 'АТЛАНТА' in title else f'{title} — АТЛАНТА'
         image = og_image or '/static/img/logo.png'
@@ -641,6 +663,7 @@ class Site:
 <link rel="stylesheet" href="/static/css/site.css?v={asset_version('css/site.css')}">
 <script>document.documentElement.className = "js";</script>
 {extra}
+{self.metrika()}
 </head>
 <body>
 <a class="skip" href="#main">Перейти к содержанию</a>

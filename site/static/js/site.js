@@ -387,6 +387,17 @@
     });
   }
 
+  /* ---------------------------------------------- цели Яндекс.Метрики */
+  /* Счётчик может быть не загружен (блокировщик, оффлайн, тестовая сборка) —
+     вызов не должен ломать отправку формы. */
+  var goal = function (name, params) {
+    try {
+      if (typeof window.ym === 'function' && window.__metrikaId) {
+        window.ym(window.__metrikaId, 'reachGoal', name, params || {});
+      }
+    } catch (e) { /* аналитика не должна мешать заявке */ }
+  };
+
   var form = document.querySelector('[data-request-form]');
   var say = function (text, isError) {
     var note = form && form.querySelector('[data-form-note]');
@@ -449,6 +460,7 @@
       Object.keys(data).forEach(function (key) { payload.append(key, data[key]); });
       if (items.length) payload.append('items', JSON.stringify(items));
       var files = filesInput ? filesInput.files : null;
+      var fileCount = files ? Math.min(files.length, 5) : 0;   // form.reset() очистит input
       if (files) {
         Array.prototype.slice.call(files, 0, 5).forEach(function (file) {
           payload.append('files', file);
@@ -461,6 +473,8 @@
           return result;
         });
       }).then(function () {
+        // считаем ДО очистки: basket ниже обнуляется, form.reset() чистит файлы
+        var itemCount = basket.length;
         form.reset();
         basket = [];
         writeBasket(basket);
@@ -468,6 +482,11 @@
         var list = document.querySelector('[data-files-list]');
         if (list) list.innerHTML = '';
         say('Заявка отправлена. Свяжемся в рабочее время.');
+        goal('lead_sent', {
+          items: itemCount,
+          files: fileCount,
+          page: location.pathname
+        });
       }).catch(function (error) {
         say(error.message || 'Не удалось отправить. Позвоните или напишите в Telegram — ссылки ниже.', true);
       }).finally(function () {

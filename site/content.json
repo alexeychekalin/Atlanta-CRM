@@ -10,7 +10,9 @@
     "$requisites": "ИНН, ОГРН, КПП — как только пришлёте. Пока строка в футере не выводится.",
     "form_endpoint": "https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads",
     "$form_endpoint": "URL приёмника заявок. CRM принимает POST /api/public/leads (заявка сохраняется в раздел «Заявки» и уходит в Telegram). Пусто — форма предложит отправить письмо.",
-    "$form_endpoint_changed": "Домен CRM в punycode (латиницей): crm.xn--48-6kcaa8dp1bd.xn--p1ai. Браузер всё равно шлёт punycode, а Origin при CORS сравнивается посимвольно — так не будет расхождений."
+    "$form_endpoint_changed": "Домен CRM в punycode (латиницей): crm.xn--48-6kcaa8dp1bd.xn--p1ai. Браузер всё равно шлёт punycode, а Origin при CORS сравнивается посимвольно — так не будет расхождений.",
+    "metrika_id": "115011712",
+    "$metrika_id": "Номер счётчика Яндекс.Метрики. Пусто — счётчик не выводится (например, на тестовой сборке)."
   },
   "contacts": {
     "phone": "+7 985 964-11-23",
