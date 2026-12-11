@@ -170,23 +170,19 @@ python3 site/build.py --domain https://xn--48-6kcaa8dp1bd.xn--p1ai \
 
 ### 4.1 Обязательно: правка приёмника заявок
 
-Форма на сайте шлёт заявки в CRM. Адрес прописан в `site/content.json`:
+Форма на сайте шлёт заявки в CRM. Адрес прописан в `site/content.json` и
+**уже исправлен в репозитории** (коммит с правкой `domain` и `form_endpoint`):
 
 ```bash
-grep form_endpoint site/content.json
-# "form_endpoint": "https://crm.atlanta.ru/api/public/leads"   ← старый домен!
+grep -E '"(domain|form_endpoint)"' site/content.json
+# "domain": "https://xn--48-6kcaa8dp1bd.xn--p1ai",
+# "form_endpoint": "https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads",
 ```
 
-**Пока не поправите — форма не заработает**: она будет стучаться в
-несуществующий `crm.atlanta.ru`.
-
-```bash
-nano site/content.json
-```
-
-```json
-"form_endpoint": "https://crm.xn--48-6kcaa8dp1bd.xn--p1ai/api/public/leads",
-```
+Если у вас эти строки всё ещё указывают на `atlanta.ru` — репозиторий не
+обновлён: `git pull`, затем пересборка. Проверять надо **в git**, а не в
+собранном HTML на сервере: правка, сделанная только на сервере, исчезнет
+при следующем `update.sh` (он собирает сайт из репозитория).
 
 Затем пересоберите сайт (повторите шаг 4).
 
@@ -883,9 +879,10 @@ curl "https://api.telegram.org/bot<ТОКЕН>/getMe"
 **Кириллица в `-d` у certbot.** Let's Encrypt принимает только ASCII. Ошибка
 `Invalid identifier`.
 
-**Забыть `form_endpoint`.** В `content.json` до сих пор `crm.atlanta.ru`.
-Форма шлёт заявки в никуда, на сайте при этом может быть «Заявка отправлена»
-(зависит от сборки) — потерянные заявки.
+**Забыть `form_endpoint`.** В репозитории он исправлен, но если правку
+сделать **только на сервере** — при следующем `update.sh` сайт пересоберётся
+из git, и форма снова начнёт стучаться в `crm.atlanta.ru`. Править надо
+`site/content.json` в репозитории, а не собранный HTML.
 
 **`COOKIE_SECURE=true` до HTTPS.** Вход «не работает», ответы 200, сессии нет.
 

@@ -191,7 +191,7 @@ python3 site/publish.py --to ftp://user@host/site --dry-run
 
 ```bash
 cd /opt/atlanta-crm && git pull && sudo WITH_CATALOG=1 ./update.sh
-sudo WITH_SITE=1 SITE_ROOT=/var/www/atlanta SITE_DOMAIN=https://atlanta.ru ./update.sh
+sudo WITH_SITE=1 SITE_ROOT=/var/www/atlanta ./update.sh   # домен — из content.json
 sudo WITH_SITE=0 ./update.sh            # только CRM, сайт не трогать
 ```
 

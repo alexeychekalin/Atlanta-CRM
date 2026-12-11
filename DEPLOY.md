@@ -573,11 +573,11 @@ sudo ./update.sh
 |---|---|---|
 | `WITH_SITE=1` / `WITH_SITE=0` | включить / выключить сборку и выкладку сайта | сам, если сайт уже лежит в `SITE_ROOT` |
 | `SITE_ROOT` | папка, куда складывается сайт | `/var/www/atlanta` |
-| `SITE_DOMAIN` | домен для канонических ссылок и `sitemap.xml` | из `site/content.json` |
+| `SITE_DOMAIN` | домен для канонических ссылок и `sitemap.xml` | из `site/content.json` (там уже прописан ваш домен в punycode) |
 
 ```bash
 cd /opt/atlanta-crm && git pull && sudo WITH_CATALOG=1 ./update.sh
-sudo WITH_SITE=1 SITE_DOMAIN=https://atlanta.ru ./update.sh   # сайт заведомо нужен
+sudo WITH_SITE=1 ./update.sh                                 # сайт заведомо нужен
 sudo WITH_SITE=0 ./update.sh                                  # только CRM
 ```
 
@@ -947,7 +947,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 ```bash
 cd /opt/atlanta-crm
-sudo WITH_SITE=1 SITE_DOMAIN=https://ваш-домен.ru ./update.sh    # собрать + выложить
+sudo WITH_SITE=1 ./update.sh            # собрать + выложить (домен — из content.json)
 # или по отдельности:
 python3 site/build.py --domain https://ваш-домен.ru --publish /var/www/atlanta --prune
 python3 site/publish.py --to /var/www/atlanta --dry-run          # что изменится
