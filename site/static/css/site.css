@@ -2725,6 +2725,64 @@ ul {
   font-size: 12px;
 }
 
+
+/* ─────────────────────────── плашка про cookie ───────────────────────────
+   Маленькая, внизу слева, не перекрывает форму и кнопки. На узких экранах
+   растягивается на всю ширину и убирает отступ снизу, чтобы не мешать
+   панели заявки. */
+.cookie-note {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: 560px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.cookie-note__text { flex: 1 1 auto; }
+
+.cookie-note a {
+  color: var(--accent);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.cookie-note__ok {
+  flex: 0 0 auto;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cookie-note__ok:hover { background: var(--accent-deep); }
+.cookie-note__ok:focus-visible { outline: 2px solid var(--accent-deep); outline-offset: 2px; }
+
+@media (max-width: 640px) {
+  .cookie-note {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    max-width: none;
+    font-size: 12px;
+    padding: 10px 12px;
+  }
+}
+
+
 @media (max-width: 640px) {
   .basket__row { grid-template-columns: 1fr auto; }
   .basket__name { grid-column: 1 / -1; }

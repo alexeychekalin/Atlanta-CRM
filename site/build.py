@@ -619,8 +619,14 @@ class Site:
     def metrika(self):
         """Код Яндекс.Метрики. Пустой `metrika_id` в content.json — счётчика нет.
 
-        Вставляется только на боевом домене: если соберут для localhost или
-        для старого домена, визиты не попадут в статистику и не исказят её.
+        Настройки подобраны под статический сайт-витрину:
+          • ssr не включаем — страницы отдаются готовым HTML, серверного
+            рендеринга нет, и Метрика может потерять первый хит;
+          • ecommerce не включаем — на сайте нет dataLayer и корзины заказов,
+            только заявки (для них цель lead_sent в site.js);
+          • webvisor включён, но поля формы размечены ym-hide-content —
+            видно, что человек заполняет, но не что именно;
+          • trackHash и clickmap — карта кликов и переходы по #якорям.
         """
         counter = str(self.site.get('metrika_id') or '').strip()
         if not counter:
@@ -631,8 +637,8 @@ m[i].l=1*new Date();for(var j=0;j<document.scripts.length;j++){{if(document.scri
 k=e.createElement(t),a=e.getElementsByTagName(t)[0],k.async=1,k.src=r,a.parentNode.insertBefore(k,a)}})
 (window,document,'script','https://mc.yandex.ru/metrika/tag.js','ym');
 window.__metrikaId={counter};
-ym({counter},'init',{{ssr:true,webvisor:true,trackHash:true,clickmap:true,
-ecommerce:"dataLayer",referrer:document.referrer,url:location.href,
+ym({counter},'init',{{webvisor:true,trackHash:true,clickmap:true,
+referrer:document.referrer,url:location.href,
 accurateTrackBounce:true,trackLinks:true}});</script>
 <noscript><div><img src="https://mc.yandex.ru/watch/{counter}"
 style="position:absolute;left:-9999px" alt=""></div></noscript>
@@ -712,6 +718,39 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
 </header>
 '''
 
+    def cookie_note(self):
+        """Плашка про cookie и аналитику.
+
+        Показывается один раз: выбор хранится в localStorage. В HTML плашка
+        не скрыта — иначе при выключенном JS её не увидеть вовсе. Скрипт
+        сразу убирает её, если посетитель уже нажал «Понятно»; он же стоит
+        после разметки, поэтому мигания нет.
+        """
+        return '''<div class="cookie-note" id="cookie-note">
+  <div class="cookie-note__text">
+    Сайт использует cookie для работы интерфейса и Яндекс.Метрику для
+    статистики. Продолжая смотреть сайт, вы соглашаетесь с
+    <a href="/privacy/">политикой обработки данных</a>.
+  </div>
+  <button type="button" class="cookie-note__ok" data-cookie-ok>Понятно</button>
+</div>
+<script>
+(function(){
+  // Плашка живёт без site.js: он с defer и может не успеть к первой отрисовке
+  var box = document.getElementById('cookie-note');
+  if (!box) return;
+  var accepted = false;
+  try { accepted = localStorage.getItem('cookie-ok') === '1'; }
+  catch (e) { /* приватный режим: localStorage недоступен — покажем */ }
+  if (accepted) { box.remove(); return; }
+  box.addEventListener('click', function (event) {
+    if (!event.target.closest('[data-cookie-ok]')) return;
+    box.remove();
+    try { localStorage.setItem('cookie-ok', '1'); } catch (e) {}
+  });
+})();
+</script>'''
+
     def footer(self):
         contacts = self.content['contacts']
         emails = ''.join(
@@ -760,6 +799,7 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
     </div>
   </div>
 </footer>
+{self.cookie_note()}
 <script src="/static/js/site.js?v={asset_version('js/site.js')}" defer></script>
 </body>
 </html>
@@ -882,13 +922,13 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
             if field['type'] == 'textarea':
                 input_html.append(
                     f'<div class="field"><label for="f-{field["name"]}">{esc(field["label"])}</label>'
-                    f'<textarea id="f-{field["name"]}" name="{field["name"]}" '
+                    f'<textarea class="ym-hide-content" id="f-{field["name"]}" name="{field["name"]}" '
                     f'placeholder="Например: нужен фонарь под прицеп, 5-контактный разъём"></textarea></div>')
             else:
                 required = ' required' if field.get('required') else ''
                 input_html.append(
                     f'<div class="field"><label for="f-{field["name"]}">{esc(field["label"])}</label>'
-                    f'<input id="f-{field["name"]}" name="{field["name"]}" '
+                    f'<input class="ym-hide-content" id="f-{field["name"]}" name="{field["name"]}" '
                     f'type="{field["type"]}"{required}></div>')
         fields_html = input_html[0] if input_html else ''
         rest = ''.join(input_html[1:])
@@ -1891,7 +1931,9 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
      страницах сайта. Отключить её можно в настройках браузера (блокировка
      сторонних скриптов) или через расширения-блокировщики.</p>
   <p>Данные, которые посетитель сам вводит в форму заявки, в аналитику
-     не передаются.</p>
+     не передаются: поля формы размечены так, что Вебвизор их не записывает.
+     При первом заходе на сайте показывается короткое уведомление об этом,
+     после подтверждения оно больше не появляется.</p>
 </div>
 '''
         body = body.replace('{metrika}', str(self.site.get('metrika_id') or 'не используется'))
