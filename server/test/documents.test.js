@@ -225,7 +225,8 @@ test('документы: по умолчанию смотрят все, мен�
 test('документы: страница подключена к меню, роутеру и service worker', () => {
   const html = fs.readFileSync(path.join(ROOT, 'client/index.html'), 'utf8');
   assert.match(html, /class="nav-item" data-page="documents"/);
-  assert.match(html, /<script src="\/js\/pages\/documents\.js"><\/script>/);
+  // defer обязателен: 30 блокирующих скриптов подряд держали первую отрисовку
+  assert.match(html, /<script src="\/js\/pages\/documents\.js" defer><\/script>/);
 
   const app = fs.readFileSync(path.join(ROOT, 'client/js/app.js'), 'utf8');
   assert.match(app, /documents: \{ title: 'Документы'/);

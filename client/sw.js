@@ -1,10 +1,14 @@
 /* Service Worker — CRM «Атланта» PWA */
 // Меняйте версию при правках клиентского JS: activate удалит старый кэш,
 // и браузер не будет отдавать пользователю устаревшие файлы.
-const CACHE_NAME = 'atlanta-crm-v46';
+const CACHE_NAME = 'atlanta-crm-v47';
 const STATIC_ASSETS = [
   '/',
   '/css/styles.css',
+  '/fonts/inter-cyrillic-wght-normal.woff2',
+  '/fonts/inter-cyrillic-ext-wght-normal.woff2',
+  '/fonts/inter-latin-wght-normal.woff2',
+  '/fonts/inter-latin-ext-wght-normal.woff2',
   '/js/api.js',
   '/js/components/escape.js',
   '/js/app.js',
@@ -38,12 +42,22 @@ const STATIC_ASSETS = [
   '/offline.html',
 ];
 
-// Install — кэшируем статику
+// Install — кэшируем статику.
+// addAll() атомарен: один недоступный файл отменяет весь кэш и SW не
+// встаёт. Поэтому кладём по одному и молча пропускаем неудачные —
+// остальное догрузится при первом обращении (стратегия ниже).
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      Promise.all(
+        STATIC_ASSETS.map((url) =>
+          fetch(new Request(url, { cache: 'reload' }))
+            .then((response) => (response.ok ? cache.put(url, response) : null))
+            .catch(() => null)
+        )
+      )
+    ).then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 // Activate — удаляем старые кэши
@@ -60,6 +74,15 @@ self.addEventListener('activate', (event) => {
 // Fetch — стратегия
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+
+  // Чужие домены (шрифты, внешние картинки) не трогаем. Иначе на ошибке
+  // fetch() обработчик отдаёт undefined, и браузер ругается «non-Response».
+  if (new URL(request.url).origin !== self.location.origin) return;
+
+  // Не-GET (POST заявки, загрузка файлов) через кэш не пускаем вообще:
+  // в кэш попадают только GET, а ответ на POST обязан пройти насквозь.
+  if (request.method !== 'GET') return;
+
   const url = new URL(request.url);
 
   // API — только сеть. Ответы с персональными данными не кэшируем,
@@ -79,7 +102,25 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Статика — cache first, fallback to network
+  // Страницы (HTML) — сначала сеть: пользователь должен видеть свежий index.html
+  // с актуальными ?v= у скриптов. Иначе после обновления он получит старую
+  // страницу, где скрипты ссылаются на уже переписанные файлы.
+  if (request.mode === 'navigate') {
+    event.respondWith(
+      fetch(request).catch(() => caches.match('/offline.html').then(
+        (page) => page || new Response(
+          '<!doctype html><meta charset="utf-8"><title>Нет соединения</title>' +
+          '<p>Нет соединения с сервером. Проверьте интернет и обновите страницу.</p>',
+          { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        )
+      ))
+    );
+    return;
+  }
+
+  // Статика — cache first, fallback to network.
+  // Запрос ищется вместе с ?v=N: именно версия в адресе заставляет брать
+  // свежий файл после обновления. ignoreSearch здесь ломает обновления.
   event.respondWith(
     caches.match(request).then((cached) => {
       if (cached) {
@@ -99,10 +140,9 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       }).catch(() => {
-        // Оффлайн fallback для навигации
-        if (request.mode === 'navigate') {
-          return caches.match('/offline.html');
-        }
+        // Сеть недоступна, в кэше файла нет. Вернуть undefined нельзя —
+        // respondWith() с не-Response роняет запрос с ошибкой браузера.
+        return new Response('', { status: 504, statusText: 'Offline' });
       });
     })
   );
