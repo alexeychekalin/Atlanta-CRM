@@ -6,6 +6,38 @@
      фолбэк карты прячем) */
   document.documentElement.classList.remove('no-js');
 
+  /* Автоматическая галерея производства; ручное управление доступно всегда. */
+  var hero = document.querySelector('[data-hero-gallery]');
+  if (hero) {
+    var slides = hero.querySelectorAll('.hero__slide');
+    var current = 0, timer;
+    var reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    function showHero(n) {
+      slides[current].classList.remove('is-active');
+      current = (n + slides.length) % slides.length;
+      slides[current].classList.add('is-active');
+    }
+    function resetHeroTimer() {
+      clearInterval(timer);
+      if (!reducedMotion.matches && !document.hidden) timer = setInterval(function () { showHero(current + 1); }, 6000);
+    }
+    if (slides.length > 1) {
+      hero.querySelector('.hero__control--prev').addEventListener('click', function () { showHero(current - 1); resetHeroTimer(); });
+      hero.querySelector('.hero__control--next').addEventListener('click', function () { showHero(current + 1); resetHeroTimer(); });
+      var touchStart = null;
+      hero.addEventListener('touchstart', function (event) { touchStart = event.touches[0].clientX; }, { passive: true });
+      hero.addEventListener('touchend', function (event) {
+        if (touchStart === null || !event.changedTouches.length) return;
+        var delta = event.changedTouches[0].clientX - touchStart;
+        touchStart = null;
+        if (Math.abs(delta) > 50) { showHero(current + (delta < 0 ? 1 : -1)); resetHeroTimer(); }
+      }, { passive: true });
+      document.addEventListener('visibilitychange', resetHeroTimer);
+      if (reducedMotion.addEventListener) reducedMotion.addEventListener('change', resetHeroTimer);
+      resetHeroTimer();
+    }
+  }
+
   /* ------------------------------------------------------------ меню */
   var burger = document.querySelector('.burger');
   var nav = document.querySelector('.nav');

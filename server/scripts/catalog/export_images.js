@@ -305,6 +305,24 @@ function makePlacer({ dryRun = false } = {}) {
   return place;
 }
 
+// Совпадения по названию должны быть однозначны: чужую обложку не меняем.
+function applyCategoryCovers(categories, categoryRows, place) {
+  let categoryChanges = 0;
+  for (const category of categories || []) {
+    const matches = categoryRows.filter(row => row.name.trim().toLowerCase() === category.name.trim().toLowerCase());
+    if (matches.length !== 1) continue;
+    const row = matches[0];
+    const previous = category.site_cover || null;
+    const next = row.site_cover_path ? place(row.site_cover_path, 'category-' + category.key, [previous].filter(Boolean)) : null;
+    if (row.site_cover_path && !next) continue; // не стираем при отсутствующем файле
+    if (previous !== next) {
+      if (next) category.site_cover = next; else delete category.site_cover;
+      categoryChanges++;
+    }
+  }
+  return categoryChanges;
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
   const dryRun = args.has('--dry-run');
@@ -344,13 +362,16 @@ async function main() {
 
   const placer = makePlacer({ dryRun });
   const report = applyImages(config.components, fromDb, { place: placer, prune, removed });
+  const categoryRows = (await db.query('SELECT name, site_cover_path FROM component_categories')).rows;
+  const categoryChanges = applyCategoryCovers(config.categories, categoryRows, placer);
+  console.log(`   Изменений обложек разделов: ${categoryChanges}`);
 
   if (placer.missing.length) {
     console.log(`   ⚠️  файлов нет в uploads/images: ${placer.missing.slice(0, 5).join(', ')}` +
       (placer.missing.length > 5 ? ` и ещё ${placer.missing.length - 5}` : ''));
   }
 
-  if (report.components === 0) {
+  if (report.components === 0 && categoryChanges === 0) {
     console.log('ℹ️  catalog.json уже совпадает с карточками — писать нечего.');
   } else if (dryRun) {
     console.log(`ℹ️  --dry-run: изменились бы ${report.components} позиций, файлы не скопированы.`);
@@ -374,4 +395,4 @@ if (require.main === module || viaDevRunner) {
   });
 }
 
-module.exports = { applyImages, slugify, uploadName, readFromDb, readRemoved };
+module.exports = { applyCategoryCovers, applyImages, slugify, uploadName, readFromDb, readRemoved };

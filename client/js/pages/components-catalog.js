@@ -1029,6 +1029,12 @@ const ComponentsCatalogPage = {
       body: `
         <div class="form-group"><label>Название *</label>
           <input type="text" class="form-control" id="cat-name" value="${isEdit ? cat.name : ''}" required></div>
+        ${isEdit ? `<div class="form-group"><label>Обложка раздела на сайте</label>
+          <div id="cat-cover-preview">${cat.site_cover_path ? `<img src="${esc(cat.site_cover_path)}" alt="Текущая обложка" style="max-height:100px;max-width:100%;border-radius:8px">` : 'Автоматически из товаров'}</div>
+          <input type="hidden" id="cat-cover-path" value="${esc(cat.site_cover_path || '')}">
+          <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" onchange="ComponentsCatalogPage.uploadCategoryCover(this)">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('cat-cover-path').value='';document.getElementById('cat-cover-preview').textContent='Автоматически из товаров'">Сбросить</button>
+          <small>Изменения появятся после выгрузки фотографий и публикации сайта.</small></div>` : ''}
         <div class="form-group"><label>Порядок сортировки</label>
           <input type="number" class="form-control" id="cat-sort" value="${isEdit ? cat.sort_order : 0}" min="0"></div>
       `,
@@ -1039,12 +1045,24 @@ const ComponentsCatalogPage = {
     });
   },
 
+  async uploadCategoryCover(input) {
+    if (!input.files[0]) return;
+    try {
+      const data = new FormData(); data.append('file', input.files[0]);
+      const result = await API.upload('/upload/image', data);
+      document.getElementById('cat-cover-path').value = result.path;
+      document.getElementById('cat-cover-preview').innerHTML = `<img src="${esc(result.path)}" alt="Новая обложка" style="max-height:100px;max-width:100%;border-radius:8px">`;
+      Toast.success('Фото загружено. Сохраните категорию.');
+    } catch (err) { Toast.error(err.message); }
+  },
+
   async saveCategory(id) {
     const data = {
       name: document.getElementById('cat-name').value.trim(),
       sort_order: parseInt(document.getElementById('cat-sort').value) || 0,
     };
     if (!data.name) { Toast.error('Введите название'); return; }
+    if (id) data.site_cover_path = document.getElementById('cat-cover-path').value || null;
     try {
       if (id) { await API.put(`/component-categories/${id}`, data); Toast.success('Категория обновлена'); }
       else { await API.post('/component-categories', data); Toast.success('Категория создана'); }

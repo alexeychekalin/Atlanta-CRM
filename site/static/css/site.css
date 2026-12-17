@@ -2788,3 +2788,11 @@ ul {
   .basket__name { grid-column: 1 / -1; }
   .request-pill { display: none; }
 }
+
+/* Фотографии производства на главной. Без JavaScript видно первое фото. */
+.hero__visual .hero__slide { position:absolute; inset:0; padding:0; object-fit:cover; opacity:0; transition:opacity .6s ease; }
+.hero__visual .hero__slide.is-active { opacity:1; }
+.hero__control { position:absolute; z-index:3; top:45%; border:0; border-radius:50%; width:40px; height:40px; color:#fff; background:rgba(0,0,0,.55); font-size:28px; cursor:pointer; }
+.hero__control--prev { left:12px; } .hero__control--next { right:12px; }
+.no-js .hero__control { display:none; }
+@media (prefers-reduced-motion: reduce) { .hero__visual .hero__slide { transition:none; } }

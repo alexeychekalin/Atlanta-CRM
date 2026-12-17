@@ -363,7 +363,7 @@ def lead_text(component):
 IMAGE_SIZES = (640, 1280)
 
 
-def build_images(components, out_dir, skip=False):
+def build_images(components, out_dir, skip=False, categories=None):
     """Пережать фото в два размера: карточки и галерея."""
     img_dir = out_dir / 'img'
     img_dir.mkdir(parents=True, exist_ok=True)
@@ -376,6 +376,7 @@ def build_images(components, out_dir, skip=False):
         for mod in component.get('modifications') or []:
             names.update(mod.get('images') or [])
 
+    names.update(c['site_cover'] for c in (categories or []) if c.get('site_cover'))
     made = 0
     dims = {}
     if skip:
@@ -1044,7 +1045,7 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
             return ''
         slug = CATEGORY_SLUGS.get(key, 'prochee')
         count = self.category_counts.get(key, 0)
-        photo = next((cover(item) for item in self.components
+        photo = category.get('site_cover') or next((cover(item) for item in self.components
                       if item['category'] == key and cover(item)), None)
         media = (f'<img src="{image_src(photo, 640)}" alt="" loading="lazy"'
                  f'{size_attrs(self.dims, photo, 640)}>'
@@ -1095,23 +1096,16 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
         content = self.content
         hero = content['hero']
 
-        # на главной — фонарь задний А.3776.005: раньше бралась первая позиция
-        # каталога с фото, а это оказался защитный чехол
-        hero_image = self.by_slug.get(slugify('А.3776.005'))
-        if not hero_image or not cover(hero_image):
-            hero_image = next((item for item in self.components
-                               if cover(item) and item['category'] != 'accessory'), None)
-        hero_html = ''
-        if hero_image:
-            hero_photo = cover(hero_image)
-            hero_html = (f'<img src="{image_src(hero_photo, 1280)}" '
-                         f'alt="{esc(hero_image["name"])}"'
-                         f'{size_attrs(self.dims, hero_photo, 1280)}>')
-
-        hero_caption = hero['image_caption']
-        if hero_image and hero_image['article'] not in hero_caption:
-            # тексты в content.json могли отстать от каталога — подпись не врёт
-            hero_caption = f'{hero_image["name"]} {hero_image["article"]}'
+        captions = ['Производственный цех', 'Сборка фонарей', 'Готовые фонари',
+                    'Изготовление жгутов', 'Кабельное производство',
+                    'Производственная линия', 'Цех кабельной продукции']
+        hero_html = ''.join(
+            f'<img class="hero__slide{" is-active" if i == 0 else ""}" '
+            f'src="/static/img/production/factory-{i + 1}.jpg" '
+            f'alt="{esc(caption)}" width="1568" height="1176" '
+            f'{"fetchpriority=high" if i == 0 else "loading=lazy"}>'
+            for i, caption in enumerate(captions))
+        hero_caption = 'Производство «Атланта»'
 
         stats = ''.join(f'<div class="stat"><div class="stat__value">{esc(item["value"])}</div>'
                         f'<div class="stat__label">{esc(item["label"])}</div></div>'
@@ -1165,8 +1159,10 @@ style="position:absolute;left:-9999px" alt=""></div></noscript>
       <div class="badges">{badges}</div>
     </div>
     <div class="hero__media">
-      <div class="hero__visual">
+      <div class="hero__visual" data-hero-gallery>
         {hero_html}
+        <button class="hero__control hero__control--prev" type="button" aria-label="Предыдущее фото">‹</button>
+        <button class="hero__control hero__control--next" type="button" aria-label="Следующее фото">›</button>
       </div>
       <div class="hero__caption"><b>{esc(hero_caption)}</b><span>Своё производство</span></div>
     </div>
@@ -2075,7 +2071,7 @@ def main():
     shutil.copytree(static_src, out_dir / 'static')
 
     print(f'фото: {sum(1 for _ in FILES_DIR.iterdir())} файлов в источнике')
-    made, names, dims = build_images(catalog['components'], out_dir, skip=args.skip_images)
+    made, names, dims = build_images(catalog['components'], out_dir, skip=args.skip_images, categories=catalog.get('categories'))
     print(f'  подготовлено файлов: {made}')
 
     site = Site(content, catalog, out_dir, dims)
