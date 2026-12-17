@@ -344,7 +344,7 @@ ul {
   display: grid;
   grid-template-columns: 1.06fr 0.94fr;
   gap: clamp(28px, 5vw, 64px);
-  align-items: center;
+  align-items: start;
 }
 
 .eyebrow {
@@ -419,6 +419,8 @@ ul {
 .hero__media {
   position: relative;
   isolation: isolate;
+  /* Выравниваем фото с заголовком, под строкой надзаголовка. */
+  margin-top: 39px;
 }
 
 /* подложка-плашка со смещением: даёт глубину, не мешает белому фону фото */
@@ -2392,7 +2394,7 @@ ul {
 
 @media (max-width: 900px) {
   .hero__grid { grid-template-columns: 1fr; }
-  .hero__media { order: -1; }
+  .hero__media { order: -1; margin-top: 0; }
   .hero__media::before { inset: 16px -8px -8px 16px; }
   .hero__visual { aspect-ratio: 16 / 11; }
   .stat-band__grid { grid-template-columns: 1fr 1fr; }
