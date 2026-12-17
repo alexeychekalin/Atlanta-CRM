@@ -1,10 +1,10 @@
 const express = require('express');
 const db = require('../db');
 const auth = require('../middleware/auth');
+const { hasPermission } = require('../middleware/role');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const path = require('path');
-const fs = require('fs');
 
 const router = express.Router();
 
@@ -34,9 +34,11 @@ router.get('/summary', auth, async (req, res) => {
     const summaryQuery = `
       SELECT
         COUNT(*) as total_orders,
-        COALESCE(SUM(o.subtotal), 0) as total_subtotal,
-        COALESCE(SUM(o.commission_amount), 0) as total_commission,
-        COALESCE(SUM(o.total), 0) as total_amount,
+        COALESCE(SUM(o.subtotal) FILTER (WHERE o.status <> 'cancelled'), 0) as total_subtotal,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE o.status <> 'cancelled'), 0) as total_commission,
+        COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0) as total_amount,
+        COALESCE(SUM(o.vat_amount) FILTER (WHERE o.status <> 'cancelled'), 0) as total_vat,
+        COALESCE(MAX(o.vat_rate), 0) as vat_rate,
         COUNT(CASE WHEN o.status = 'new' THEN 1 END) as new_count,
         COUNT(CASE WHEN o.status = 'in_progress' THEN 1 END) as in_progress_count,
         COUNT(CASE WHEN o.status = 'paid' THEN 1 END) as paid_count,
@@ -51,9 +53,9 @@ router.get('/summary', auth, async (req, res) => {
       SELECT
         TO_CHAR(o.order_date, 'YYYY-MM') as month,
         COUNT(*) as orders_count,
-        COALESCE(SUM(o.subtotal), 0) as subtotal,
-        COALESCE(SUM(o.commission_amount), 0) as commission,
-        COALESCE(SUM(o.total), 0) as total
+        COALESCE(SUM(o.subtotal) FILTER (WHERE o.status <> 'cancelled'), 0) as subtotal,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE o.status <> 'cancelled'), 0) as commission,
+        COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0) as total
       FROM orders o
       ${where}
       GROUP BY TO_CHAR(o.order_date, 'YYYY-MM')
@@ -94,6 +96,7 @@ router.get('/by-client', auth, async (req, res) => {
       params.push(principal_id);
       conditions.push(`o.principal_id = $${params.length}`);
     }
+    conditions.push(`o.status <> 'cancelled'`);
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
@@ -135,6 +138,7 @@ router.get('/by-principal', auth, async (req, res) => {
       params.push(date_to);
       conditions.push(`o.order_date <= $${params.length}`);
     }
+    conditions.push(`o.status <> 'cancelled'`);
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
@@ -157,7 +161,7 @@ router.get('/by-principal', auth, async (req, res) => {
     const result = await db.query(query, params);
     res.json({ data: result.rows });
   } catch (err) {
-    console.error('Ошибка отчёта по принципалам:', err);
+    console.error('Ошибка отчёта по агентам:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
@@ -188,6 +192,8 @@ router.get('/orders-detail', auth, async (req, res) => {
     if (status) {
       params.push(status);
       conditions.push(`o.status = $${params.length}`);
+    } else {
+      conditions.push(`o.status <> 'cancelled'`);
     }
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
@@ -210,7 +216,7 @@ router.get('/orders-detail', auth, async (req, res) => {
 });
 
 // GET /api/reports/export/excel
-router.get('/export/excel', auth, async (req, res) => {
+router.get('/export/excel', auth, hasPermission('reports', 'export'), async (req, res) => {
   try {
     const { date_from, date_to, principal_id } = req.query;
     const conditions = [];
@@ -228,6 +234,7 @@ router.get('/export/excel', auth, async (req, res) => {
       params.push(principal_id);
       conditions.push(`o.principal_id = $${params.length}`);
     }
+    conditions.push(`o.status <> 'cancelled'`);
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
@@ -265,7 +272,7 @@ router.get('/export/excel', auth, async (req, res) => {
     periodCell.alignment = { horizontal: 'center' };
 
     // Заголовки столбцов
-    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма без комиссии', '% комиссии', 'Комиссия', 'Итого'];
+    const headers = ['№ заказа', 'Дата', 'Клиент', 'Агент', 'Статус', 'Сумма без вознаграждения', '% вознаграждения', 'Вознаграждение', 'Итого'];
     const headerRow = sheet.addRow(headers);
     headerRow.eachCell((cell) => {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -279,7 +286,7 @@ router.get('/export/excel', auth, async (req, res) => {
 
     const statusMap = {
       'new': 'Новый', 'in_progress': 'В работе', 'paid': 'Оплачен',
-      'completed': 'Выполнен', 'cancelled': 'Отменён',
+      'completed': 'Отгружен', 'cancelled': 'Отменён',
     };
 
     // Данные
@@ -339,7 +346,7 @@ router.get('/export/excel', auth, async (req, res) => {
 });
 
 // GET /api/reports/export/pdf
-router.get('/export/pdf', auth, async (req, res) => {
+router.get('/export/pdf', auth, hasPermission('reports', 'export'), async (req, res) => {
   try {
     const { date_from, date_to, principal_id } = req.query;
     const conditions = [];
@@ -357,6 +364,7 @@ router.get('/export/pdf', auth, async (req, res) => {
       params.push(principal_id);
       conditions.push(`o.principal_id = $${params.length}`);
     }
+    conditions.push(`o.status <> 'cancelled'`);
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
@@ -374,7 +382,7 @@ router.get('/export/pdf', auth, async (req, res) => {
 
     const statusMap = {
       'new': 'Новый', 'in_progress': 'В работе', 'paid': 'Оплачен',
-      'completed': 'Выполнен', 'cancelled': 'Отменён',
+      'completed': 'Отгружен', 'cancelled': 'Отменён',
     };
 
     const fontPath = path.join(__dirname, '../../assets/fonts');
@@ -402,7 +410,7 @@ router.get('/export/pdf', auth, async (req, res) => {
     // Таблица
     const tableTop = doc.y;
     const colWidths = [70, 65, 140, 100, 70, 85, 55, 75, 80];
-    const headers = ['№ заказа', 'Дата', 'Клиент', 'Принципал', 'Статус', 'Сумма', '%', 'Комиссия', 'Итого'];
+    const headers = ['№ заказа', 'Дата', 'Клиент', 'Агент', 'Статус', 'Сумма', '%', 'Вознаграждение', 'Итого'];
     const rowHeight = 20;
 
     // Заголовок таблицы
@@ -457,7 +465,7 @@ router.get('/export/pdf', auth, async (req, res) => {
     doc.font('Roboto-Bold').fontSize(10).fillColor('#000000');
     doc.text(`Всего заказов: ${result.rows.length}`, 40, y);
     doc.font('Roboto').text(`Сумма без комиссии: ${totalSubtotal.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 15);
-    doc.text(`Комиссия агента: ${totalCommission.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 30);
+    doc.text(`Вознаграждение агента: ${totalCommission.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 30);
     doc.font('Roboto-Bold').text(`Итого: ${totalAmount.toLocaleString('ru-RU', { minimumFractionDigits: 2 })} руб.`, 40, y + 45);
 
     // Дата формирования
