@@ -106,6 +106,22 @@ const DashboardPage = {
     return `${pad(1)}.${pad(m)} — ${pad(last)}.${pad(m)}`;
   },
 
+  async openCommissionDetails() {
+    try {
+      const response = await API.get('/dashboard/commission' + this._query());
+      const rows = response.data || [];
+      const section = (closed) => {
+        const items = rows.filter(row => Boolean(row.is_closed) === closed);
+        const sum = items.reduce((n, r) => n + Number(r.commission_amount || 0), 0);
+        return `<h3>${closed ? 'Закрытые сделки' : 'Открытые сделки'} — ${Table.formatMoneyRaw(sum)}</h3>
+          ${items.length ? `<div class="table-wrapper"><table class="data-table"><thead><tr><th>Заказ</th><th>Клиент</th><th>Ставка</th><th>Сумма заказа</th><th>Вознаграждение</th><th>Сделка</th></tr></thead><tbody>${items.map(r => `<tr><td>${esc(r.order_number)}</td><td>${esc(r.client_name || '—')}</td><td>${esc(r.commission_pct)}%</td><td>${Table.formatMoneyRaw(r.total)}</td><td>${Table.formatMoneyRaw(r.commission_amount)}</td><td>${closed ? 'Закрыта' : 'Открыта'}</td></tr>`).join('')}</tbody></table></div>` : '<p>Нет сделок</p>'}`;
+      };
+      Modal.open({ title: 'Вознаграждение по сделкам', wide: true,
+        body: `<p>${this._periodCaption()}</p><p class="form-hint">Закрытые — по дате закрытия; открытые — по дате заказа. Отменённые не показаны. Суммы без НДС.</p>${section(true)}${section(false)}`,
+        footer: '<button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>' });
+    } catch (err) { Toast.error(err.message); }
+  },
+
   // === Общий дашборд ===
   async renderGeneral() {
     const container = document.getElementById('dashboard-content');
@@ -178,6 +194,7 @@ const DashboardPage = {
             rate: vatRate,
             tone: 'green',
           })}
+          <button type="button" class="summary-tile-button" onclick="DashboardPage.openCommissionDetails()" aria-label="Моё вознаграждение — показать сделки">
           ${SummaryTiles.tile({
             label: 'Моё вознаграждение',
             value: SummaryTiles.money(closedCommission),
@@ -187,7 +204,7 @@ const DashboardPage = {
             gross: grossLine(closedCommission, commissionGross),
             rate: vatRate,
             tone: 'violet',
-          })}
+          })}</button>
           ${SummaryTiles.tile({
             label: 'В работе',
             value: SummaryTiles.money(openAmount),

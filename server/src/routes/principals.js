@@ -185,4 +185,29 @@ router.put('/:id/rates/:clientId', auth, hasPermission('settings', 'edit'), asyn
   }
 });
 
+// Предварительный просмотр: никаких изменений данных.
+router.get('/:id/rates/:clientId/recalculate', auth, hasPermission('settings', 'edit'), hasPermission('orders', 'edit'), async (req, res) => {
+  try {
+    const { preview } = require('../services/commission-recalculation');
+    res.json(await preview(db, req.params.id, req.params.clientId, req.query.from, req.query.to));
+  } catch (err) {
+    if (!err.status) console.error('Ошибка предпросмотра пересчёта:', err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Не удалось подготовить пересчёт' });
+  }
+});
+
+// Транзакция заново проверяет все строки и ставку перед применением.
+router.post('/:id/rates/:clientId/recalculate', auth, hasPermission('settings', 'edit'), hasPermission('orders', 'edit'), async (req, res) => {
+  let client;
+  try {
+    const { apply } = require('../services/commission-recalculation');
+    client = await db.pool.connect();
+    const result = await apply(client, req.params.id, req.params.clientId, req.body.from, req.body.to, req.body.fingerprint);
+    res.json(result);
+  } catch (err) {
+    if (!err.status && err.code !== '40001') console.error('Ошибка пересчёта:', err);
+    res.status(err.status || (err.code === '40001' ? 409 : 500)).json({ error: err.status ? err.message : err.code === '40001' ? 'Данные изменились. Повторите просмотр.' : 'Не удалось выполнить пересчёт' });
+  } finally { if (client) client.release(); }
+});
+
 module.exports = router;

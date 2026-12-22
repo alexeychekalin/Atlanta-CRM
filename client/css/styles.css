@@ -6273,3 +6273,8 @@ input.search-clear-host,
     margin-left: 0;
   }
 }
+
+/* Кликабельная KPI-плитка сохраняет размеры и вид остальных карточек. */
+.summary-tile-button { display:block; width:100%; padding:0; border:0; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+.summary-tile-button .summary-tile { height:100%; }
+.summary-tile-button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:8px; }

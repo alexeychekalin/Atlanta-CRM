@@ -7,6 +7,25 @@ const { getVatSettings } = require('../services/pricing');
 
 const router = express.Router();
 
+// Детализация двух плиток по тем же границам, что и KPI.
+router.get('/commission', auth, async (req, res) => {
+  try {
+    const month = parseMonth(req.query.month);
+    if (req.query.month && !month) return res.status(400).json({ error: 'Некорректный месяц' });
+    const closedPeriod = month ? `AND ${CLOSED_AT_SQL} >= $1::date AND ${CLOSED_AT_SQL} < ($1::date + INTERVAL '1 month')` : '';
+    const openPeriod = month ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')" : '';
+    const result = await db.query(`SELECT o.id, o.order_number, o.order_date, o.commission_pct,
+      o.commission_amount, o.total, (${CLOSED_SQL}) AS is_closed, c.name AS client_name
+      FROM orders o LEFT JOIN clients c ON c.id = o.client_id
+      WHERE ((${CLOSED_SQL} ${closedPeriod}) OR (NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${openPeriod}))
+      ORDER BY is_closed DESC, o.order_date DESC, o.id DESC`, month ? [`${month}-01`] : []);
+    res.json({ data: result.rows });
+  } catch (err) {
+    console.error('Ошибка детализации вознаграждения:', err);
+    res.status(500).json({ error: 'Не удалось получить детализацию' });
+  }
+});
+
 // GET /api/dashboard?month=2026-11 — месяц для KPI и последних заказов.
 // Без параметра считается «за всё время», как было раньше.
 router.get('/', auth, async (req, res) => {

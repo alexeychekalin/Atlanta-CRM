@@ -573,3 +573,25 @@ test('сервер считает отложенные сделки по дат�
   // «за всё время» разрыва не бывает — условие выключается
   assert.match(dashboard, /: 'FALSE'/);
 });
+
+test('детализация вознаграждения: закрытые и открытые раздельно за выбранный месяц', async () => {
+  const { page, sandbox, requested, html } = loadDashboard(url => url.startsWith('/dashboard/commission') ? {
+    data: [
+      { order_number: '1809 от 20.11.2026', client_name: 'Клиент А', is_closed: true, commission_pct: 7, total: 1000, commission_amount: 70 },
+      { order_number: '1810 от 21.11.2026', client_name: 'Клиент Б', is_closed: false, commission_pct: 10, total: 2000, commission_amount: 200 },
+    ],
+  } : generalResponse);
+  let modal;
+  sandbox.Modal = { open: data => { modal = data; } };
+  sandbox.Toast = { error: message => { throw Error(message); } };
+  page.month = '2026-11';
+  await page.renderGeneral();
+  assert.match(html.join(''), /DashboardPage\.openCommissionDetails/);
+  await page.openCommissionDetails();
+  assert.equal(requested.at(-1), '/dashboard/commission?month=2026-11');
+  assert.match(modal.body, /Закрытые сделки — 70\.00/);
+  assert.match(modal.body, /Открытые сделки — 200\.00/);
+  assert.match(modal.body, /Клиент А/);
+  assert.match(modal.body, /Клиент Б/);
+  assert.match(modal.body, /1809 от 20\.11\.2026/);
+});

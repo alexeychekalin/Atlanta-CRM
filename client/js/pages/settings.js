@@ -901,6 +901,7 @@ const SettingsPage = {
           <td class="text-right" style="width:150px">
             <input type="number" class="form-control form-control-sm agent-rate-input"
                    data-client="${r.client_id}"
+                   data-initial="${r.commission_pct !== null ? Number(r.commission_pct) : ''}"
                    value="${r.commission_pct !== null ? Number(r.commission_pct) : ''}"
                    placeholder="${basePct}"
                    min="0" max="100" step="0.1">
@@ -909,6 +910,7 @@ const SettingsPage = {
             ${r.commission_pct !== null
               ? `<button class="btn btn-secondary btn-sm" onclick="SettingsPage.resetAgentRate(${r.client_id}, '${esc(r.client_name)}')" title="Вернуть ставку агента">Сбросить</button>`
               : 'по умолчанию'}
+            <button class="btn btn-secondary btn-sm" type="button" onclick="SettingsPage.openRateRecalculation(${agent.id}, ${r.client_id})">Пересчитать счета</button>
           </td>
         </tr>
       `).join('');
@@ -938,6 +940,60 @@ const SettingsPage = {
     } catch (err) {
       Toast.error(err.message);
     }
+  },
+
+  openRateRecalculation(agentId, clientId) {
+    const inputs = document.querySelectorAll('.agent-rate-input');
+    const changed = Array.from(inputs).some(input => {
+      const value = input.value.trim();
+      const initial = input.dataset.initial;
+      return value === '' || initial === '' ? value !== initial : Number(value) !== Number(initial);
+    });
+    if (changed) { Toast.error('Сначала сохраните изменённые ставки, затем откройте пересчёт'); return; }
+    Modal.open({
+      title: 'Пересчёт вознаграждения', wide: true,
+      body: `<p>Применяется <strong>сохранённая</strong> ставка для агента и клиента. Изменится только ставка и сумма вознаграждения; суммы счетов останутся прежними.</p>
+        <div class="form-group"><label for="recalc-from">Дата счёта с *</label><input class="form-control" type="date" id="recalc-from" required></div>
+        <div class="form-group"><label for="recalc-to">Дата счёта по (необязательно)</label><input class="form-control" type="date" id="recalc-to"></div>
+        <p class="form-hint">Границы включительно. Отменённые заказы и счета без даты не входят в пересчёт.</p>
+        <div id="recalc-preview"></div>`,
+      footer: `<button class="btn btn-secondary" onclick="SettingsPage.openAgentRates(${agentId})">Назад</button>
+        <button class="btn btn-primary" onclick="SettingsPage.previewRateRecalculation(${agentId}, ${clientId})">Показать расчёт</button>`,
+    });
+  },
+
+  async previewRateRecalculation(agentId, clientId) {
+    const from = document.getElementById('recalc-from').value;
+    const to = document.getElementById('recalc-to').value;
+    if (!from || (to && to < from)) { Toast.error('Укажите корректный период'); return; }
+    const previewEl = document.getElementById('recalc-preview');
+    previewEl.innerHTML = Table.loading();
+    try {
+      const params = new URLSearchParams({ from }); if (to) params.set('to', to);
+      const result = await API.get(`/principals/${agentId}/rates/${clientId}/recalculate?${params}`);
+      this._rateRecalculation = { agentId, clientId, from, to, fingerprint: result.fingerprint };
+      const rows = result.rows;
+      const sumOld = rows.reduce((n, r) => n + Number(r.commission_amount || 0), 0);
+      const sumNew = rows.reduce((n, r) => n + Number(r.new_amount || 0), 0);
+      previewEl.innerHTML = `<p><strong>Заказов: ${rows.length}. Ставка: ${esc(result.rate)}%</strong><br>Вознаграждение: ${Table.formatMoneyRaw(sumOld)} → ${Table.formatMoneyRaw(sumNew)}</p>
+        ${rows.length ? `<div class="table-wrapper"><table class="data-table"><thead><tr><th>Счёт / заказ</th><th>Дата счёта</th><th>Старая ставка</th><th>Новая ставка</th><th>Вознаграждение до → после</th></tr></thead><tbody>${rows.map(r => `<tr><td>${esc(r.order_number)}</td><td>${esc(Table.formatDate(r.invoice_date))}</td><td>${esc(r.commission_pct)}%</td><td>${esc(r.new_pct)}%</td><td>${Table.formatMoneyRaw(r.commission_amount)} → ${Table.formatMoneyRaw(r.new_amount)}</td></tr>`).join('')}</tbody></table></div>
+        <button class="btn btn-primary" type="button" onclick="SettingsPage.applyRateRecalculation(this)">Подтвердить пересчёт</button>` : '<p>Заказов за этот период не найдено.</p>'}`;
+    } catch (err) { previewEl.textContent = err.message; this._rateRecalculation = null; }
+  },
+
+  async applyRateRecalculation(button) {
+    const data = this._rateRecalculation;
+    if (!data) return;
+    if (document.getElementById('recalc-from').value !== data.from || document.getElementById('recalc-to').value !== data.to) {
+      Toast.error('Период изменился — обновите предварительный просмотр'); return;
+    }
+    button.disabled = true;
+    try {
+      const result = await API.post(`/principals/${data.agentId}/rates/${data.clientId}/recalculate`, { from: data.from, to: data.to, fingerprint: data.fingerprint });
+      this._rateRecalculation = null;
+      Toast.success(`Пересчитано заказов: ${result.updated}`);
+      this.openAgentRates(data.agentId);
+    } catch (err) { Toast.error(err.message); button.disabled = false; }
   },
 
   /** Сохраняет все изменённые ставки разом: пустое поле — вернуть агентскую. */
