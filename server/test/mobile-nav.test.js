@@ -47,3 +47,48 @@ test('нижнее меню: ровно одна иконка стартует �
   // подсветку выставляет app.js по текущей странице; жёстко задавать её не нужно
   assert.equal(actives.length, 0);
 });
+
+test('выбор раздела закрывает мобильное меню до навигации, а «Ещё» не закрывает', () => {
+  const vm = require('node:vm');
+  const events = {};
+  let isOpen = true;
+  const sidebar = { classList: { remove(name) { if (name === 'open') isOpen = false; }, toggle() { isOpen = !isOpen; } } };
+  const element = id => ({ addEventListener(type, fn) { events[`${id}:${type}`] = fn; } });
+  const nodes = {
+    'sidebar': sidebar,
+    'sidebar-nav': element('sidebar-nav'),
+    'sidebar-toggle': element('sidebar-toggle'),
+    'mobile-nav': element('mobile-nav'),
+    'btn-logout': element('btn-logout'),
+  };
+  const context = {
+    document: { getElementById: id => nodes[id], querySelector: () => element('main'), addEventListener() {} },
+    window: { addEventListener() {} },
+    Modal: { init() {} }, LoginPage: { init() {} },
+    API: { getToken: () => false, isGuest: () => false },
+    location: { hash: '' },
+  };
+  vm.createContext(context);
+  vm.runInContext(app + '\n;globalThis.App = App;', context);
+  const page = context.App;
+  page.initTheme = () => {}; page.initGlobalSearch = () => {}; page._checkGuestMode = () => {};
+  const navigations = [];
+  page.navigateTo = name => navigations.push({ name, open: isOpen });
+  page.init();
+
+  let prevented = false;
+  events['sidebar-nav:click']({ target: { closest: () => ({ dataset: { page: 'reports' } }) }, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(isOpen, false);
+  assert.deepEqual(navigations.pop(), { name: 'reports', open: false });
+
+  isOpen = true;
+  events['mobile-nav:click']({ target: { closest: () => ({ dataset: { page: 'orders' } }) }, preventDefault() {} });
+  assert.equal(isOpen, false);
+  assert.deepEqual(navigations.pop(), { name: 'orders', open: false });
+
+  isOpen = true;
+  events['mobile-nav:click']({ target: { closest: () => ({ dataset: { page: 'more' } }) }, preventDefault() { assert.fail('«Ещё» не должно вызывать навигацию'); } });
+  assert.equal(isOpen, true);
+  assert.equal(navigations.length, 0);
+});

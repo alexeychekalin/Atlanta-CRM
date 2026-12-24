@@ -138,7 +138,10 @@ const App = {
       if (navItem) {
         e.preventDefault();
         const page = navItem.dataset.page;
-        if (page) this.navigateTo(page);
+        if (page) {
+          document.getElementById('sidebar').classList.remove('open');
+          this.navigateTo(page);
+        }
       }
     });
 
@@ -162,8 +165,9 @@ const App = {
     // Mobile bottom nav
     document.getElementById('mobile-nav').addEventListener('click', (e) => {
       const item = e.target.closest('.mobile-nav-item');
-      if (item && item.dataset.page !== 'more') {
+      if (item && item.dataset.page && item.dataset.page !== 'more') {
         e.preventDefault();
+        document.getElementById('sidebar').classList.remove('open');
         this.navigateTo(item.dataset.page);
       }
     });
