@@ -11,7 +11,7 @@ const ClientsPage = {
         <div class="search-input">
           <input type="text" id="clients-search" placeholder="Поиск клиентов...">
         </div>
-        ${canEdit ? '<button class="btn btn-primary" onclick="ClientsPage.openCreateModal()">+ Новый клиент</button>' : ''}
+        ${canEdit ? '<button class="btn btn-primary" onclick="ClientsPage.openCreateModal()">+ Новый клиент</button><button class="btn btn-secondary" onclick="ClientsPage.openCreateModal(true)">Создать из карточки PDF/DOCX</button>' : ''}
       </div>
       <div id="clients-table-container">${Table.loading()}</div>
     `;
@@ -97,8 +97,9 @@ const ClientsPage = {
     }
   },
 
-  openCreateModal() {
-    this._openModal(null);
+  async openCreateModal(fromCard = false) {
+    await this._openModal(null);
+    if (fromCard) document.getElementById('client-card-file')?.focus();
   },
 
   async openEditModal(id) {
@@ -122,6 +123,12 @@ const ClientsPage = {
       title: isEdit ? 'Редактировать клиента' : 'Новый клиент',
       body: `
         <form id="client-form">
+          ${!isEdit ? `<div class="form-group" style="padding:12px;border:1px solid var(--border);border-radius:8px">
+            <label for="client-card-file">Заполнить из карточки партнёра (PDF или DOCX)</label>
+            <input type="file" id="client-card-file" class="form-control" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onchange="ClientsPage.importCard(this)">
+            <small>Только текстовые PDF и DOCX, до 8 МБ. Сканированные документы и DOC пока не поддерживаются. Файл не сохраняется.</small>
+            <div id="client-card-status" role="status"></div><div id="client-card-duplicate" role="status"></div>
+          </div>` : ''}
           <div class="form-group">
             <label>Название *</label>
             <input type="text" class="form-control" id="client-name" value="${isEdit ? esc(client.name) : ''}" required>
@@ -136,6 +143,7 @@ const ClientsPage = {
               <input type="email" class="form-control" id="client-email" value="${isEdit ? (esc(client.email) || '') : ''}">
             </div>
           </div>
+          <div class="form-group"><label>Сайт</label><input type="text" class="form-control" id="client-site" value="${isEdit ? (esc(client.site) || '') : ''}" placeholder="Сайт клиента"></div>
           <div class="form-group">
             <label>Фактический адрес</label>
             <input type="text" class="form-control" id="client-address" value="${isEdit ? (esc(client.address) || '') : ''}" placeholder="Совпадает с юридическим, если не указано иное">
@@ -175,8 +183,8 @@ const ClientsPage = {
             <div class="form-group">
               <label>Тип контрагента</label>
               <div style="display:flex;gap:8px">
-                <button type="button" class="btn btn-sm ${(isEdit && client.client_type === 'ip') ? 'btn-secondary' : 'btn-primary'}" id="btn-type-ooo" onclick="ClientsPage._switchType('ooo')" style="flex:1">🏢 ООО</button>
-                <button type="button" class="btn btn-sm ${(isEdit && client.client_type === 'ip') ? 'btn-primary' : 'btn-secondary'}" id="btn-type-ip" onclick="ClientsPage._switchType('ip')" style="flex:1">👤 ИП</button>
+                <button type="button" class="btn btn-sm ${(isEdit && client.client_type === 'ip') ? 'btn-secondary' : 'btn-primary'}" id="btn-type-ooo" onclick="document.getElementById('client-form').dataset.typeTouched='1'; ClientsPage._switchType('ooo')" style="flex:1">🏢 ООО</button>
+                <button type="button" class="btn btn-sm ${(isEdit && client.client_type === 'ip') ? 'btn-primary' : 'btn-secondary'}" id="btn-type-ip" onclick="document.getElementById('client-form').dataset.typeTouched='1'; ClientsPage._switchType('ip')" style="flex:1">👤 ИП</button>
               </div>
               <input type="hidden" id="client-type" value="${isEdit ? (client.client_type || 'ooo') : 'ooo'}">
             </div>
@@ -224,6 +232,45 @@ const ClientsPage = {
       `,
     });
     this._switchType(isEdit ? (client.client_type || 'ooo') : 'ooo');
+    document.getElementById('client-form').addEventListener('input', event => {
+      if (event.target.id !== 'client-card-file') event.target.dataset.userEdited = '1';
+    });
+  },
+
+  async importCard(input) {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const form = document.getElementById('client-form');
+    const status = document.getElementById('client-card-status');
+    const duplicate = document.getElementById('client-card-duplicate');
+    if (file.size > 8 * 1024 * 1024) { status.textContent = 'Файл больше 8 МБ'; input.value = ''; return; }
+    form.dataset.cardUploading = '1';
+    input.disabled = true;
+    status.textContent = 'Читаем документ…'; duplicate.textContent = '';
+    try {
+      const data = new FormData(); data.append('file', file);
+      const result = await API.upload('/clients/import-card', data);
+      if (document.getElementById('client-form') !== form) return;
+      const fields = result.fields || {};
+      const mapping = { name: 'client-name', full_name: 'client-full-name', inn: 'client-inn', kpp: 'client-kpp', ogrn: 'client-ogrn', ogrnip: 'client-ogrnip', okpo: 'client-okpo', okved: 'client-okved', legal_address: 'client-legal-address', postal_address: 'client-postal-address', address: 'client-address', bank_account: 'client-bank-account', corr_account: 'client-corr-account', bank_name: 'client-bank-name', bik: 'client-bik', director: 'client-director', director_position: 'client-director-position', director_basis: 'client-director-basis', phone: 'client-phone', email: 'client-email', site: 'client-site' };
+      let filled = 0;
+      for (const [key, id] of Object.entries(mapping)) {
+        const element = document.getElementById(id);
+        if (element && !element.dataset.userEdited && !element.value.trim() && fields[key]) { element.value = fields[key]; filled++; }
+      }
+      if (fields.client_type === 'ip' && !form.dataset.typeTouched) this._switchType('ip');
+      status.innerHTML = `<p>Заполнено полей: ${filled}. Выберите уровень цен и проверьте данные перед созданием. Уже введённые значения не заменялись.</p>${(result.warnings || []).map(w => `<p>${esc(w)}</p>`).join('')}`;
+      const inn = document.getElementById('client-inn').value.trim();
+      if (/^(?:\d{10}|\d{12})$/.test(inn)) {
+        try {
+          const found = await API.get(`/clients/check-inn?inn=${encodeURIComponent(inn)}`);
+          if (document.getElementById('client-form') !== form) return;
+          duplicate.innerHTML = found.matches.length ? `<strong>Внимание: ИНН уже есть у клиентов: ${found.matches.map(c => esc(c.name)).join(', ')}.</strong>` : '';
+        } catch { duplicate.textContent = 'Не удалось проверить дубликат по ИНН. Проверка повторится при сохранении.'; }
+      }
+    } catch (err) {
+      if (document.getElementById('client-form') === form) status.textContent = err.message;
+    } finally { form.dataset.cardUploading = ''; if (document.getElementById('client-form') === form) { input.disabled = false; input.value = ''; } }
   },
 
   async saveClient(id) {
@@ -231,6 +278,7 @@ const ClientsPage = {
       name: document.getElementById('client-name').value.trim(),
       phone: document.getElementById('client-phone').value.trim(),
       email: document.getElementById('client-email').value.trim(),
+      site: document.getElementById('client-site').value.trim(),
       address: document.getElementById('client-address').value.trim(),
       notes: document.getElementById('client-notes').value.trim(),
       delivery_address: document.getElementById('client-delivery-address')?.value.trim() || '',
@@ -263,7 +311,14 @@ const ClientsPage = {
       return;
     }
 
+    if (!id && !data.pricing_level_id) { Toast.error('Выберите уровень цен'); return; }
+    if (!id && document.getElementById('client-form').dataset.cardUploading) { Toast.error('Дождитесь обработки карточки'); return; }
     try {
+      if (!id && data.inn) {
+        if (!/^(?:\d{10}|\d{12})$/.test(data.inn)) { Toast.error('ИНН должен содержать 10 или 12 цифр'); return; }
+        const found = await API.get(`/clients/check-inn?inn=${encodeURIComponent(data.inn)}`);
+        if (found.matches.length && !await ConfirmDialog.show(`Клиент с таким ИНН уже есть: ${found.matches.map(c => esc(c.name)).join(', ')}. Создать ещё одного?`, { title: 'Возможный дубликат', confirmText: 'Создать', cancelText: 'Вернуться' })) return;
+      }
       if (id) {
         await API.put(`/clients/${id}`, data);
         Toast.success('Клиент обновлён');

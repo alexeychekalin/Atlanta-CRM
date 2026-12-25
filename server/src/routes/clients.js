@@ -1,6 +1,10 @@
 const express = require('express');
 const db = require('../db');
 const auth = require('../middleware/auth');
+const multer = require('multer');
+const path = require('path');
+const { hasPermission } = require('../middleware/role');
+const { extractCard } = require('../services/client-card-extract');
 const { buildRequisitesDocx, requisitesFileName } = require('../services/requisites-docx');
 const { contractPreamble } = require('../services/requisites');
 
@@ -50,6 +54,39 @@ router.get('/', auth, async (req, res) => {
   } catch (err) {
     console.error('Ошибка получения клиентов:', err);
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
+  }
+});
+
+// Проверка ИНН при создании: только карточки с точно совпадающим ИНН.
+router.get('/check-inn', auth, hasPermission('clients', 'edit'), async (req, res) => {
+  const inn = String(req.query.inn || '').replace(/\s/g, '');
+  if (!/^(?:\d{10}|\d{12})$/.test(inn)) return res.status(400).json({ error: 'ИНН должен содержать 10 или 12 цифр' });
+  try {
+    const result = await db.query("SELECT id, name FROM clients WHERE regexp_replace(COALESCE(inn, ''), '[^0-9]', '', 'g') = $1 ORDER BY id LIMIT 20", [inn]);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ matches: result.rows });
+  } catch (err) { console.error('Ошибка проверки ИНН:', err.message); res.status(500).json({ error: 'Не удалось проверить ИНН' }); }
+});
+
+// Файл обрабатывается только в памяти и не сохраняется в карточке клиента.
+const cardUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 0 } }).single('file');
+router.post('/import-card', auth, hasPermission('clients', 'edit'), (req, res, next) => {
+  cardUpload(req, res, err => {
+    if (err) return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Файл больше 8 МБ' : 'Не удалось принять файл' });
+    return next();
+  });
+}, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!req.file) return res.status(400).json({ error: 'Выберите файл PDF или DOCX' });
+  const ext = path.extname(req.file.originalname).toLowerCase();
+  if (!['.pdf', '.docx'].includes(ext)) return res.status(400).json({ error: 'Поддерживаются только текстовые PDF и DOCX; DOC и сканы пока не поддерживаются' });
+  try {
+    const result = await extractCard(ext.slice(1), req.file.buffer);
+    if (result.error) return res.status(422).json({ error: result.error });
+    if (!Object.keys(result.fields || {}).length) return res.status(422).json({ error: 'Текст прочитан, но реквизиты не найдены. Заполните карточку вручную.' });
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 422).json({ error: err.status ? err.message : 'Не удалось обработать документ. Попробуйте другой файл.' });
   }
 });
 
