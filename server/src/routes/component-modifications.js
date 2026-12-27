@@ -89,6 +89,7 @@ router.delete('/:modId', auth, async (req, res) => {
     );
     res.json({ success: true });
   } catch (err) {
+    if (['23503', '23001'].includes(err.code) && String(err.constraint || '').startsWith('component_price_offers_')) return res.status(409).json({ error: 'Сначала удалите сохранённые предложения цен этого исполнения' });
     console.error('Ошибка удаления модификации:', err);
     res.status(500).json({ error: err.message });
   }

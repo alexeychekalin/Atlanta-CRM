@@ -160,6 +160,7 @@ app.use('/api/principals', requirePermission('orders'), require('./routes/princi
 
 app.use('/api/drawings', requirePermission('drawings'), require('./routes/drawings'));
 
+app.use('/api/components/:id/price-offers', requirePermission('components'), require('./routes/component-price-offers'));
 app.use('/api/components/:id/modifications', requirePermission('components'), require('./routes/component-modifications'));
 app.use('/api/components/:id/images', requirePermission('components'), require('./routes/component-images'));
 app.use('/api/components/:id/documents', requirePermission('components'), require('./routes/component-documents'));

@@ -200,6 +200,7 @@ router.delete('/:id', auth, async (req, res) => {
     await db.query('DELETE FROM components WHERE id = $1', [req.params.id]);
     res.json({ success: true });
   } catch (err) {
+    if (['23503', '23001'].includes(err.code) && String(err.constraint || '').startsWith('component_price_offers_')) return res.status(409).json({ error: 'Сначала удалите сохранённые предложения цен у изделия и его исполнений' });
     res.status(500).json({ error: err.message });
   }
 });

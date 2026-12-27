@@ -614,6 +614,7 @@ const ComponentsCatalogPage = {
           <p class="comp-view__desc-text${description.length > 200 ? ' is-clamped' : ''}" id="comp-view-desc">${esc(description)}</p>
           ${description.length > 200 ? `<button type="button" class="comp-view__link" id="comp-view-desc-btn" onclick="ComponentsCatalogPage.toggleDescription()">ещё</button>` : ''}
         </div>` : '';
+      const priceComparisonHtml = `<div style="margin:12px 0"><button type="button" class="btn btn-sm btn-secondary" onclick="ComponentPriceComparison.open(${comp.id})">Сравнить цены изделия</button></div>`;
       const commentHtml = comp.comment ? `
         <div class="comp-view__comment" title="${esc(comp.comment)}">${esc(comp.comment)}</div>` : '';
 
@@ -704,7 +705,7 @@ const ComponentsCatalogPage = {
         wide: true,
         className: 'modal-comp',
         autoFocus: false,
-        body: `${headHtml}${descHtml}${commentHtml}${photosHtml}${modsHtml}${docsHtml}`,
+        body: `${headHtml}${descHtml}${commentHtml}${priceComparisonHtml}${photosHtml}${modsHtml}${docsHtml}`,
         footer: `
           <button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>
           ${canEdit ? `<button class="btn btn-primary" onclick="Modal.close();ComponentsCatalogPage.openComponentModal(${comp.id})">✏️ Редактировать</button>` : ''}
@@ -781,6 +782,7 @@ const ComponentsCatalogPage = {
           <div class="mod-row__name">${m.name ? esc(m.name) : '<span class="text-muted">без описания</span>'}</div>
         </div>
         <div class="mod-row__detail"${isOpen ? '' : ' hidden'}>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="ComponentPriceComparison.open(${comp.id}, ${m.id})">Сравнить цены исполнения</button>
           ${hasPrice ? `<div class="mod-row__detail-price">Цена исполнения: <b>${Table.formatMoney(m.price_override)}</b></div>` : ''}
           ${images.length > 0 ? `
             <div class="comp-photos">
