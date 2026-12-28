@@ -134,6 +134,7 @@ const ClientProfilePage = {
               ${c.full_name ? `<span class="profile-contact-item">Полное наименование: ${esc(c.full_name)}</span>` : ''}
               ${c.full_name_en ? `<span class="profile-contact-item">На английском: ${esc(c.full_name_en)}${c.name_en ? ` (${esc(c.name_en)})` : ''}</span>` : ''}
               ${c.inn ? `<span class="profile-contact-item">ИНН ${esc(c.inn)}${c.kpp ? ' / КПП ' + esc(c.kpp) : ''}</span>` : ''}
+              <span class="profile-contact-item">Отсрочка оплаты: ${Number(c.payment_delay_days || 0)} рабочих дней</span>
               ${c.ogrn ? `<span class="profile-contact-item">ОГРН ${esc(c.ogrn)}</span>` : ''}
               ${c.ogrnip ? `<span class="profile-contact-item">ОГРНИП ${esc(c.ogrnip)}</span>` : ''}
               ${(c.okpo || c.okved) ? `<span class="profile-contact-item">${[c.okpo ? 'ОКПО ' + esc(c.okpo) : '', c.okved ? 'ОКВЭД ' + esc(c.okved) : ''].filter(Boolean).join(' · ')}</span>` : ''}
@@ -1597,6 +1598,7 @@ const ClientProfilePage = {
             <div class="form-group"><label>Полное наименование (англ.)</label><input type="text" class="form-control" id="prof-full-name-en" value="${esc(c.full_name_en || '')}" placeholder="… Limited Liability Company"></div>
             <div class="form-group"><label>Сокращённое (англ.)</label><input type="text" class="form-control" id="prof-name-en" value="${esc(c.name_en || '')}" placeholder="… LLC"></div>
           </div>
+          <div class="form-group"><label>Отсрочка оплаты, рабочих дней</label><input type="number" class="form-control" id="prof-payment-delay" min="0" max="365" step="1" value="${Number(c.payment_delay_days || 0)}"><small>Для новых заказов; 0 — без отсрочки.</small></div>
           <div class="form-row">
             <div class="form-group"><label>ИНН</label><input type="text" class="form-control" id="prof-inn" value="${c.inn || ''}" placeholder="ИНН"></div>
             <div class="form-group" id="prof-kpp-wrap"><label>КПП</label><input type="text" class="form-control" id="prof-kpp" value="${c.kpp || ''}" placeholder="КПП"></div>
@@ -1646,6 +1648,7 @@ const ClientProfilePage = {
       notes: document.getElementById('prof-notes').value.trim(),
       status_id: document.getElementById('prof-status').value || null,
       pricing_level_id: document.getElementById('prof-pricing-level').value || null,
+      payment_delay_days: document.getElementById('prof-payment-delay').value,
       avatar_path: this.client.avatar_path || null,
       delivery_address: document.getElementById('prof-delivery-address').value.trim(),
       delivery_contact_name: document.getElementById('prof-delivery-name').value.trim(),
@@ -1674,6 +1677,7 @@ const ClientProfilePage = {
       okpo: document.getElementById('prof-okpo').value.trim(),
       okved: document.getElementById('prof-okved').value.trim(),
     };
+    if (!/^\d+$/.test(data.payment_delay_days) || Number(data.payment_delay_days) > 365) { Toast.error('Отсрочка — целое число от 0 до 365 рабочих дней'); return; }
     if (!data.name) { Toast.error('Укажите название'); return; }
     try {
       await API.put(`/clients/${this.clientId}`, data);

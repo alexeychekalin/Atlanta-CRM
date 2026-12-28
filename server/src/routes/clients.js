@@ -3,6 +3,7 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const multer = require('multer');
 const path = require('path');
+const { validDelay } = require('../services/working-days');
 const { hasPermission } = require('../middleware/role');
 const { extractCard } = require('../services/client-card-extract');
 const { buildRequisitesDocx, requisitesFileName } = require('../services/requisites-docx');
@@ -159,15 +160,16 @@ router.post('/', auth, async (req, res) => {
     if (!name) {
       return res.status(400).json({ error: 'Название клиента обязательно' });
     }
+    if (req.body.payment_delay_days !== undefined && !validDelay(req.body.payment_delay_days)) return res.status(400).json({ error: 'Отсрочка должна быть целым числом от 0 до 365 рабочих дней' });
 
     const result = await db.query(
       `INSERT INTO clients (name, phone, email, address, notes, avatar_path, status_id, pricing_level_id,
        delivery_address, delivery_contact_name, delivery_contact_phone,
        inn, kpp, legal_address, bank_details, ogrnip, telegram, max_messenger, site,
        client_type, ogrn, postal_address, bank_account, bank_name, bik, corr_account, director,
-       full_name, name_en, full_name_en, okpo, okved, director_position, director_basis)
+       full_name, name_en, full_name_en, okpo, okved, director_position, director_basis, payment_delay_days)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,
-               $28,$29,$30,$31,$32,$33,$34) RETURNING *`,
+               $28,$29,$30,$31,$32,$33,$34,$35) RETURNING *`,
       [name, phone || null, email || null, address || null, notes || null,
        avatar_path || null, status_id || null, pricing_level_id || null,
        delivery_address || null, delivery_contact_name || null, delivery_contact_phone || null,
@@ -176,7 +178,7 @@ router.post('/', auth, async (req, res) => {
        client_type || 'ooo', ogrn || null, postal_address || null, bank_account || null,
        bank_name || null, bik || null, corr_account || null, director || null,
        full_name || null, name_en || null, full_name_en || null, okpo || null, okved || null,
-       director_position || null, director_basis || null]
+       director_position || null, director_basis || null, req.body.payment_delay_days === undefined ? 0 : Number(req.body.payment_delay_days)]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -197,6 +199,7 @@ router.put('/:id', auth, async (req, res) => {
     if (!name) {
       return res.status(400).json({ error: 'Название клиента обязательно' });
     }
+    if (req.body.payment_delay_days !== undefined && !validDelay(req.body.payment_delay_days)) return res.status(400).json({ error: 'Отсрочка должна быть целым числом от 0 до 365 рабочих дней' });
 
     const result = await db.query(
       `UPDATE clients SET name = $1, phone = $2, email = $3, address = $4, notes = $5, 
@@ -207,7 +210,7 @@ router.put('/:id', auth, async (req, res) => {
        client_type = $20, ogrn = $21, postal_address = $22, bank_account = $23,
        bank_name = $24, bik = $25, corr_account = $26, director = $27,
        full_name = $28, name_en = $29, full_name_en = $30, okpo = $31, okved = $32,
-       director_position = $33, director_basis = $34
+       director_position = $33, director_basis = $34, payment_delay_days = COALESCE($36, payment_delay_days)
        WHERE id = $35 RETURNING *`,
       [name, phone || null, email || null, address || null, notes || null, 
        avatar_path !== undefined ? avatar_path : null, status_id || null, pricing_level_id || null,
@@ -218,7 +221,7 @@ router.put('/:id', auth, async (req, res) => {
        bank_name || null, bik || null, corr_account || null, director || null,
        full_name || null, name_en || null, full_name_en || null, okpo || null, okved || null,
        director_position || null, director_basis || null,
-       req.params.id]
+       req.params.id, req.body.payment_delay_days === undefined ? null : Number(req.body.payment_delay_days)]
     );
 
     if (result.rows.length === 0) {

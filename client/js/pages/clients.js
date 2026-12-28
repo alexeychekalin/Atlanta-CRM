@@ -152,6 +152,7 @@ const ClientsPage = {
             <label>Примечание</label>
             <textarea class="form-control" id="client-notes" rows="2">${isEdit ? (esc(client.notes) || '') : ''}</textarea>
           </div>
+          <div class="form-group"><label>Отсрочка оплаты, рабочих дней</label><input type="number" class="form-control" id="client-payment-delay" min="0" max="365" step="1" value="${isEdit ? Number(client.payment_delay_days || 0) : 0}"><small>Для новых заказов; 0 — без отсрочки.</small></div>
           <div class="form-group">
             <label>💰 Уровень цен *</label>
             <select class="form-control" id="client-pricing-level" required>
@@ -279,6 +280,7 @@ const ClientsPage = {
       phone: document.getElementById('client-phone').value.trim(),
       email: document.getElementById('client-email').value.trim(),
       site: document.getElementById('client-site').value.trim(),
+      payment_delay_days: document.getElementById('client-payment-delay').value,
       address: document.getElementById('client-address').value.trim(),
       notes: document.getElementById('client-notes').value.trim(),
       delivery_address: document.getElementById('client-delivery-address')?.value.trim() || '',
@@ -306,6 +308,7 @@ const ClientsPage = {
       pricing_level_id: document.getElementById('client-pricing-level')?.value || null,
     };
 
+    if (!/^\d+$/.test(data.payment_delay_days) || Number(data.payment_delay_days) > 365) { Toast.error('Отсрочка — целое число от 0 до 365 рабочих дней'); return; }
     if (!data.name) {
       Toast.error('Введите название клиента');
       return;

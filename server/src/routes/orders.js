@@ -4,7 +4,8 @@ const auth = require('../middleware/auth');
 const { calculateItems, getVatSettings, calculateVat } = require('../services/pricing');
 const { normalizeUploadPath } = require('../utils/files');
 const orderNumberOf = require('../services/order-number').orderNumber;
-const { closedAtForSave } = require('../services/order-closed');
+const { closedAtForSave, isoDate } = require('../services/order-closed');
+const { dueDate, validDate, validDelay } = require('../services/working-days');
 const { agentRate, commissionFor } = require('../services/agent-rate');
 
 const router = express.Router();
@@ -78,6 +79,29 @@ router.get('/', auth, async (req, res) => {
     res.status(500).json({ error: 'Внутренняя ошибка сервера' });
   }
 });
+
+// Расчёт только для предпросмотра. Параметры заказа проверяются повторно при сохранении.
+router.get('/payment-preview', auth, (req, res) => {
+  try { res.json({ expected_payment_date: dueDate(req.query.received_date, req.query.days) }); }
+  catch (err) { res.status(400).json({ error: err.message }); }
+});
+
+function paymentSchedule(received, delay, previous = null) {
+  if (received && !validDate(received)) throw new Error('Укажите корректную дату поступления на склад заказчика');
+  if (!delay && received) throw new Error('Дата поступления используется только для заказа с отсрочкой');
+  if (!received) return { received: null, expected: null };
+  if (previous && Number(previous.payment_delay_days) === delay && isoDate(previous.customer_received_date) === received && previous.expected_payment_date) {
+    return { received, expected: isoDate(previous.expected_payment_date) };
+  }
+  return { received, expected: dueDate(received, delay) };
+}
+async function clientDelay(runner, clientId) {
+  const result = await runner.query('SELECT payment_delay_days FROM clients WHERE id = $1', [clientId]);
+  if (!result.rows.length) throw new Error('Клиент не найден');
+  const delay = result.rows[0].payment_delay_days;
+  if (!validDelay(delay)) throw new Error('Некорректная отсрочка клиента');
+  return Number(delay);
+}
 
 // GET /api/orders/:id — детали заказа
 router.get('/:id', auth, async (req, res) => {
@@ -235,6 +259,12 @@ router.post('/', auth, async (req, res) => {
       return res.status(409).json({ error: invoiceConflict(owner).message });
     }
 
+    let delay, schedule;
+    try {
+      delay = await clientDelay(client, client_id);
+      schedule = paymentSchedule(req.body.customer_received_date || null, delay);
+    } catch (err) { await client.query('ROLLBACK'); return res.status(400).json({ error: err.message }); }
+
     // Дата закрытия: есть оплата или заказ сразу отгружен — сделка закрыта
     const closedAt = closedAtForSave({ status: status || 'new', payment_date });
 
@@ -242,14 +272,14 @@ router.post('/', auth, async (req, res) => {
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal, commission_pct, commission_amount, total,
        level_markup_pct, vat_rate, vat_amount, comment, invoice_path, invoice_number, invoice_date, payment_date, closed_at, tracking_number,
        invoice_spec_path, invoice_spec_name,
-       upd_path, upd_number, upd_date, created_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25) RETURNING *`,
+       upd_path, upd_number, upd_date, created_by, payment_delay_days, customer_received_date, expected_payment_date)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28) RETURNING *`,
       [orderNumber, client_id, principal_id, orderDate, status || 'new',
        calculation.subtotal, commPct, commissionAmount, total, calculation.level.markupPct,
        vat.rate, vat.amount, comment || null, invoice_path || null, invoice_number || null,
        invDate, payment_date || null, closedAt, tracking_number || null,
        invoice_spec_path, invoice_spec_name,
-       upd_path || null, upd_number || null, upd_date || null, req.user.id]
+       upd_path || null, upd_number || null, upd_date || null, req.user.id, delay, schedule.received, schedule.expected]
     );
     const order = orderResult.rows[0];
 
@@ -358,7 +388,7 @@ router.put('/:id', auth, async (req, res) => {
     const existing = await pgClient.query(
       `SELECT id, client_id, principal_id, commission_pct,
               invoice_path, invoice_spec_path, invoice_spec_name, upd_path,
-              order_date, invoice_number, invoice_date, status, payment_date, closed_at
+              order_date, invoice_number, invoice_date, status, payment_date, closed_at, payment_delay_days, customer_received_date, expected_payment_date
          FROM orders WHERE id = $1`,
       [req.params.id]
     );
@@ -382,6 +412,15 @@ router.put('/:id', auth, async (req, res) => {
     // считаем только если сменили агента или клиента — тогда условия новые.
     const sameAgent = String(existing.rows[0].principal_id) === String(principal_id);
     const sameClient = String(existing.rows[0].client_id) === String(client_id);
+    let delay, schedule;
+    try {
+      delay = (!sameClient || req.body.use_client_payment_delay === true)
+        ? await clientDelay(pgClient, client_id) : Number(existing.rows[0].payment_delay_days || 0);
+      const received = req.body.customer_received_date !== undefined
+        ? (req.body.customer_received_date || null)
+        : (sameClient ? isoDate(existing.rows[0].customer_received_date) || null : null);
+      schedule = paymentSchedule(received, delay, sameClient ? existing.rows[0] : null);
+    } catch (err) { await pgClient.query('ROLLBACK'); return res.status(400).json({ error: err.message }); }
     const commPct = (sameAgent && sameClient)
       ? (Number(existing.rows[0].commission_pct) || 0)
       : (await agentRate(principal_id, client_id, pgClient)).pct;
@@ -450,7 +489,7 @@ router.put('/:id', auth, async (req, res) => {
        invoice_path = $13, invoice_number = $14, invoice_date = $15, payment_date = $16, tracking_number = $17,
        invoice_spec_path = $18, invoice_spec_name = $19,
        upd_path = $20, upd_number = $21, upd_date = $22,
-       order_number = $23, closed_at = $24,
+       order_number = $23, closed_at = $24, payment_delay_days = $26, customer_received_date = $27, expected_payment_date = $28,
        updated_at = NOW()
        WHERE id = $25 RETURNING *`,
       [client_id, principal_id, nextOrderDate, status || 'new',
@@ -460,7 +499,7 @@ router.put('/:id', auth, async (req, res) => {
        nextSpecPath, nextSpecName,
        nextUpdPath, upd_number || null, upd_date || null,
        nextOrderNumber, nextClosedAt,
-       req.params.id]
+       req.params.id, delay, schedule.received, schedule.expected]
     );
 
     // Сохраняем metadata старых позиций (состав чертежа), если клиент её не прислал

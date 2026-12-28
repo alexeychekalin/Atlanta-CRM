@@ -3,6 +3,7 @@ const db = require('../db');
 const auth = require('../middleware/auth');
 const { parseMonth } = require('../services/month-param');
 const { CLOSED_SQL, CLOSED_AT_SQL } = require('../services/order-closed');
+const { COMMISSION_READY_SQL, COMMISSION_DATE_SQL, COMMISSION_FORECAST_SQL } = require('../services/commission-period');
 const { getVatSettings } = require('../services/pricing');
 
 const router = express.Router();
@@ -12,12 +13,12 @@ router.get('/commission', auth, async (req, res) => {
   try {
     const month = parseMonth(req.query.month);
     if (req.query.month && !month) return res.status(400).json({ error: 'Некорректный месяц' });
-    const closedPeriod = month ? `AND ${CLOSED_AT_SQL} >= $1::date AND ${CLOSED_AT_SQL} < ($1::date + INTERVAL '1 month')` : '';
+    const closedPeriod = month ? `AND ${COMMISSION_DATE_SQL} >= $1::date AND ${COMMISSION_DATE_SQL} < ($1::date + INTERVAL '1 month')` : '';
     const openPeriod = month ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')" : '';
     const result = await db.query(`SELECT o.id, o.order_number, o.order_date, o.commission_pct,
-      o.commission_amount, o.total, (${CLOSED_SQL}) AS is_closed, c.name AS client_name
+      o.commission_amount, o.total, (${COMMISSION_READY_SQL}) AS is_closed, (${COMMISSION_FORECAST_SQL}) AS is_forecast, (o.payment_delay_days > 0 AND o.payment_date IS NULL AND o.expected_payment_date IS NULL) AS is_waiting_receipt, ${COMMISSION_DATE_SQL} AS commission_date, c.name AS client_name
       FROM orders o LEFT JOIN clients c ON c.id = o.client_id
-      WHERE ((${CLOSED_SQL} ${closedPeriod}) OR (NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${openPeriod}))
+      WHERE ((${COMMISSION_READY_SQL} ${closedPeriod}) OR (NOT ${COMMISSION_READY_SQL} AND o.status <> 'cancelled' ${openPeriod}))
       ORDER BY is_closed DESC, o.order_date DESC, o.id DESC`, month ? [`${month}-01`] : []);
     res.json({ data: result.rows });
   } catch (err) {
@@ -48,6 +49,9 @@ router.get('/', auth, async (req, res) => {
     const closedPeriod = month
       ? `AND ${CLOSED_AT_SQL} >= $1::date AND ${CLOSED_AT_SQL} < ($1::date + INTERVAL '1 month')`
       : '';
+    const commissionPeriod = month
+      ? `AND ${COMMISSION_DATE_SQL} >= $1::date AND ${COMMISSION_DATE_SQL} < ($1::date + INTERVAL '1 month')`
+      : '';
     // Заказы, которые ещё не закрыты: считаем по дате заказа — другого
     // ориентира у них нет.
     const orderPeriod = month
@@ -70,7 +74,10 @@ router.get('/', auth, async (req, res) => {
         COUNT(*) FILTER (WHERE o.status <> 'cancelled') AS total_orders,
         COUNT(*) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}) AS closed_orders,
         COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_amount,
-        COALESCE(SUM(o.commission_amount) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_commission,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE ${COMMISSION_READY_SQL} ${commissionPeriod}), 0) AS closed_commission,
+        COUNT(*) FILTER (WHERE ${COMMISSION_READY_SQL} ${commissionPeriod}) AS commission_orders,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE ${COMMISSION_READY_SQL} AND ${COMMISSION_FORECAST_SQL} ${commissionPeriod}), 0) AS forecast_commission,
+        COUNT(*) FILTER (WHERE ${COMMISSION_READY_SQL} AND ${COMMISSION_FORECAST_SQL} ${commissionPeriod}) AS forecast_commission_orders,
         COALESCE(SUM(o.vat_amount) FILTER (WHERE ${CLOSED_SQL} ${closedPeriod}), 0) AS closed_vat,
         -- Суммы «с НДС»: у старых заказов vat_amount пуст, поэтому берём
         -- сумму с начисленным НДС, а пустой vat_amount добиваем ставкой из
@@ -86,7 +93,7 @@ router.get('/', auth, async (req, res) => {
         COALESCE(SUM(o.total) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_amount,
         COALESCE(SUM(o.total + COALESCE(o.vat_amount, o.total * ${rate} / 100))
           FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_gross,
-        COALESCE(SUM(o.commission_amount) FILTER (WHERE NOT ${CLOSED_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_commission,
+        COALESCE(SUM(o.commission_amount) FILTER (WHERE NOT ${COMMISSION_READY_SQL} AND o.status <> 'cancelled' ${orderPeriod}), 0) AS open_commission,
         COUNT(*) FILTER (WHERE ${deferredCondition}) AS deferred_orders,
         COALESCE(SUM(o.total) FILTER (WHERE ${deferredCondition}), 0) AS deferred_amount,
         -- Если все такие сделки закрылись в одном месяце, его и назовём;
@@ -204,13 +211,18 @@ router.get('/clients', auth, async (req, res) => {
       ? "AND o.order_date >= $1::date AND o.order_date < ($1::date + INTERVAL '1 month')"
       : '';
     const params = month ? [`${month}-01`] : [];
+    const managerDue = COMMISSION_DATE_SQL.replace(/\bo\./g, 'co.');
+    const managerReady = COMMISSION_READY_SQL.replace(/\bo\./g, 'co.');
+    const managerCommissionPeriod = month
+      ? `AND ((co.payment_delay_days = 0 AND co.order_date >= $1::date AND co.order_date < ($1::date + INTERVAL '1 month')) OR (co.payment_delay_days > 0 AND ${managerDue} >= $1::date AND ${managerDue} < ($1::date + INTERVAL '1 month')))` : '';
 
     const result = await db.query(`
       SELECT c.id, c.name, c.phone, c.email, c.avatar_path, c.status_id, c.created_at,
         cws.name AS status_name, cws.color AS status_color,
         COUNT(o.id) AS total_orders,
         COALESCE(SUM(o.total) FILTER (WHERE o.status <> 'cancelled'), 0) AS total_amount,
-        COALESCE(SUM(o.commission_amount) FILTER (WHERE o.status <> 'cancelled'), 0) AS total_commission,
+        COALESCE((SELECT SUM(co.commission_amount) FROM orders co WHERE co.client_id = c.id AND co.status <> 'cancelled'
+          AND (co.payment_delay_days = 0 OR ${managerReady}) ${managerCommissionPeriod}), 0) AS total_commission,
         COALESCE(SUM(o.total) FILTER (WHERE ${CLOSED_SQL}), 0) AS closed_amount,
         COALESCE(SUM(o.commission_amount) FILTER (WHERE ${CLOSED_SQL}), 0) AS closed_commission,
         COUNT(*) FILTER (WHERE ${CLOSED_SQL}) AS closed_orders,

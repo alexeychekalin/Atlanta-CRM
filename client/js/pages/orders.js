@@ -353,7 +353,7 @@ const OrdersPage = {
 
       // --- Блок «Счёт, оплата, доставка»: свёрнут, если пуст.
       const hasDocs = order.invoice_number || order.invoice_path || order.invoice_spec_path
-        || order.payment_date || order.tracking_number || order.upd_path || order.upd_number;
+        || order.payment_date || order.tracking_number || order.upd_path || order.upd_number || order.payment_delay_days;
       const docsOpen = this.isGroupOpen('order-docs');
       const docsHtml = hasDocs ? `
         <div class="order-view__group">
@@ -386,6 +386,9 @@ const OrdersPage = {
                     ${order.upd_path ? `<a href="${safeUrl(order.upd_path)}" target="_blank" rel="noopener" class="order-view__link">Открыть ↗</a>` : ''}
                   </span>
                 </div>` : ''}
+              ${Number(order.payment_delay_days) > 0 ? `<div class="order-view__field"><span class="order-view__field-label">Отсрочка</span><span class="order-view__field-value">${Number(order.payment_delay_days)} рабочих дней</span></div>
+              <div class="order-view__field"><span class="order-view__field-label">Получено заказчиком</span><span class="order-view__field-value">${order.customer_received_date ? Table.formatDate(order.customer_received_date) : 'дата не указана'}</span></div>
+              <div class="order-view__field"><span class="order-view__field-label">Ожидаемая оплата (расчёт)</span><span class="order-view__field-value">${order.expected_payment_date ? Table.formatDate(order.expected_payment_date) : 'не рассчитана'}</span></div>` : ''}
               ${order.payment_date ? `
                 <div class="order-view__field">
                   <span class="order-view__field-label">Оплата</span>
@@ -506,7 +509,7 @@ const OrdersPage = {
   async openCreateForClient(clientId) {
     try {
       const [clientsRes, principalsRes, componentsRes] = await Promise.all([
-        this.clients.length ? Promise.resolve({ data: this.clients }) : API.get('/clients?limit=1000'),
+        API.get('/clients?limit=1000'),
         this.principals.length ? Promise.resolve({ data: this.principals }) : API.get('/principals'),
         API.get('/components?active=true'),
       ]);
@@ -556,7 +559,7 @@ const OrdersPage = {
               <label>Клиент *</label>
               <select class="form-control" id="order-client" required>
                 <option value="">Выберите клиента</option>
-                ${this.clients.map(c => `<option value="${c.id}" data-markup="${c.pricing_markup_pct || 0}" data-level="${esc(c.pricing_level_name)}" ${defaultClientId == c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+                ${this.clients.map(c => `<option value="${c.id}" data-markup="${c.pricing_markup_pct || 0}" data-level="${esc(c.pricing_level_name)}" data-payment-delay="${Number(c.payment_delay_days || 0)}" ${defaultClientId == c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
               </select>
               <div id="order-client-level" style="margin-top:4px;font-size:0.78rem"></div>
               <label class="markup-switch" id="order-markup-switch" title="Снять галочку — все позиции пойдут по базовой цене, без наценки уровня клиента">
@@ -588,6 +591,11 @@ const OrdersPage = {
                 <option value="cancelled" ${isEdit && order.status === 'cancelled' ? 'selected' : ''}>Отменён</option>
               </select>
             </div>
+          </div>
+          <div class="form-group" id="order-delay-block" data-original-client="${isEdit ? Number(order.client_id) : ''}" data-original-delay="${isEdit ? Number(order.payment_delay_days || 0) : 0}" data-edit="${isEdit ? '1' : '0'}">
+            <div id="order-delay-label"></div>
+            ${isEdit ? '<label><input type="checkbox" id="order-use-client-delay" onchange="OrdersPage._syncPaymentDelay()"> Применить к этому заказу текущую отсрочку клиента</label>' : ''}
+            <div id="order-received-wrap"><label>Дата поступления на склад заказчика</label><input type="date" class="form-control" id="order-customer-received" value="${isEdit && order.customer_received_date ? order.customer_received_date.split('T')[0] : ''}" onchange="OrdersPage._syncPaymentDelay()"><small id="order-expected-payment"></small></div>
           </div>
           <div class="form-group">
             <label>Комментарий</label>
@@ -703,7 +711,8 @@ const OrdersPage = {
 
     // Bind events
     document.getElementById('order-principal').addEventListener('change', () => this._loadPairRate());
-    document.getElementById('order-client').addEventListener('change', () => this._onClientChange());
+    document.getElementById('order-client').addEventListener('change', () => { this._onClientChange(); this._syncPaymentDelay(); });
+    this._syncPaymentDelay();
 
     // Если клиент уже выбран (редактирование), загрузить чертежи
     if (isEdit && order.client_id) {
@@ -721,6 +730,32 @@ const OrdersPage = {
         dateInput.value = new Date().toISOString().split('T')[0];
         this._updateNumberPreview();
       }
+    }
+  },
+
+  async _syncPaymentDelay() {
+    const block = document.getElementById('order-delay-block');
+    const select = document.getElementById('order-client');
+    const received = document.getElementById('order-customer-received');
+    const preview = document.getElementById('order-expected-payment');
+    if (!block?.dataset || !select || !received || !preview) return;
+    const sameClient = block.dataset.edit === '1' && select.value === block.dataset.originalClient;
+    const useClient = document.getElementById('order-use-client-delay')?.checked || !sameClient;
+    const delay = useClient ? Number(select.selectedOptions[0]?.dataset.paymentDelay || 0) : Number(block.dataset.originalDelay || 0);
+    block.dataset.activeDelay = String(delay);
+    block.dataset.previewKey = `${select.value}:${delay}:${received.value}`;
+    document.getElementById('order-delay-label').textContent = `Отсрочка заказа: ${delay} рабочих дней${sameClient && !useClient ? ' (условие сохранено в заказе)' : ''}`;
+    document.getElementById('order-received-wrap').hidden = delay === 0 && !received.value;
+    if (!delay) { preview.textContent = received.value ? 'Чтобы применить нулевую отсрочку, сначала очистите дату поступления.' : ''; return; }
+    if (!received.value) { preview.textContent = 'Без даты вознаграждение по отсрочке не будет отнесено к месяцу.'; return; }
+    const key = `${select.value}:${delay}:${received.value}`;
+    block.dataset.previewKey = key;
+    preview.textContent = 'Рассчитываем ожидаемую дату…';
+    try {
+      const data = await API.get(`/orders/payment-preview?received_date=${encodeURIComponent(received.value)}&days=${delay}`);
+      if (document.getElementById('order-delay-block') === block && block.dataset.previewKey === key) preview.textContent = `Ожидаемая оплата: ${OrderNumber.formatDate(data.expected_payment_date)} (расчётная дата)`;
+    } catch (err) {
+      if (document.getElementById('order-delay-block') === block && block.dataset.previewKey === key) preview.textContent = err.message;
     }
   },
 
@@ -1390,6 +1425,8 @@ const OrdersPage = {
     const invoice_date = document.getElementById('order-invoice-date')?.value || null;
     const invoice_path = document.getElementById('order-invoice-path')?.value || null;
     const payment_date = document.getElementById('order-payment-date')?.value || null;
+    const customer_received_date = document.getElementById('order-customer-received')?.value || null;
+    const use_client_payment_delay = !!document.getElementById('order-use-client-delay')?.checked;
     const tracking_number = document.getElementById('order-tracking-number')?.value.trim() || null;
     // Спецификация: пустая строка — осознанное «файла нет», а не «не трогать»
     const invoice_spec_path = document.getElementById('order-invoice-spec-path')?.value || '';
@@ -1453,7 +1490,7 @@ const OrdersPage = {
 
     try {
       const payload = { client_id, principal_id, order_date, status, comment, items,
-                        invoice_number, invoice_date, invoice_path, payment_date, tracking_number,
+                        invoice_number, invoice_date, invoice_path, payment_date, tracking_number, customer_received_date, use_client_payment_delay,
                         invoice_spec_path, invoice_spec_name,
                         upd_number, upd_date, upd_path };
       if (id) {

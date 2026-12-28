@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS clients (
   max_messenger VARCHAR(500),
   -- Сайт клиента: ссылка в карточке и в списках
   site VARCHAR(500),
+  payment_delay_days INTEGER NOT NULL DEFAULT 0 CHECK (payment_delay_days BETWEEN 0 AND 365),
   created_at TIMESTAMP DEFAULT now()
 );
 
@@ -155,6 +156,9 @@ CREATE TABLE IF NOT EXISTS orders (
   -- Дата счёта — отдельно от order_date: счёт выставляют и раньше, и позже.
   invoice_date DATE,
   payment_date DATE,
+  payment_delay_days INTEGER NOT NULL DEFAULT 0 CHECK (payment_delay_days BETWEEN 0 AND 365),
+  customer_received_date DATE,
+  expected_payment_date DATE,
   -- Дата закрытия сделки: есть дата оплаты или заказ отгружен («Отгружен»).
   -- Храним отдельно: order_date — дата заказа, updated_at меняется от любой
   -- правки, а сделку в отчёте нужно относить к месяцу закрытия один раз.

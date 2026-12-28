@@ -110,14 +110,15 @@ const DashboardPage = {
     try {
       const response = await API.get('/dashboard/commission' + this._query());
       const rows = response.data || [];
-      const section = (closed) => {
-        const items = rows.filter(row => Boolean(row.is_closed) === closed);
+      const section = (kind) => {
+        const items = rows.filter(row => kind === 'forecast' ? row.is_forecast : kind === 'waiting' ? row.is_waiting_receipt : kind === 'closed' ? row.is_closed && !row.is_forecast : !row.is_closed && !row.is_waiting_receipt);
         const sum = items.reduce((n, r) => n + Number(r.commission_amount || 0), 0);
-        return `<h3>${closed ? 'Закрытые сделки' : 'Открытые сделки'} — ${Table.formatMoneyRaw(sum)}</h3>
-          ${items.length ? `<div class="table-wrapper"><table class="data-table"><thead><tr><th>Заказ</th><th>Клиент</th><th>Ставка</th><th>Сумма заказа</th><th>Вознаграждение</th><th>Сделка</th></tr></thead><tbody>${items.map(r => `<tr><td>${esc(r.order_number)}</td><td>${esc(r.client_name || '—')}</td><td>${esc(r.commission_pct)}%</td><td>${Table.formatMoneyRaw(r.total)}</td><td>${Table.formatMoneyRaw(r.commission_amount)}</td><td>${closed ? 'Закрыта' : 'Открыта'}</td></tr>`).join('')}</tbody></table></div>` : '<p>Нет сделок</p>'}`;
+        const title = kind === 'closed' ? 'Закрытые сделки' : kind === 'forecast' ? 'Расчётная оплата — не подтверждена' : kind === 'waiting' ? 'Ожидается дата получения товара' : 'Открытые сделки';
+        return `<h3>${title} — ${Table.formatMoneyRaw(sum)}</h3>
+          ${items.length ? `<div class="table-wrapper"><table class="data-table"><thead><tr><th>Заказ</th><th>Клиент</th><th>Ставка</th><th>Сумма заказа</th><th>Вознаграждение</th><th>Основание</th></tr></thead><tbody>${items.map(r => `<tr><td>${esc(r.order_number)}</td><td>${esc(r.client_name || '—')}</td><td>${esc(r.commission_pct)}%</td><td>${Table.formatMoneyRaw(r.total)}</td><td>${Table.formatMoneyRaw(r.commission_amount)}</td><td>${kind === 'forecast' ? `Ожидается ${r.commission_date ? Table.formatDate(r.commission_date) : ''}` : kind === 'closed' ? 'Закрыта' : kind === 'waiting' ? 'Нет даты получения' : 'Открыта'}</td></tr>`).join('')}</tbody></table></div>` : '<p>Нет сделок</p>'}`;
       };
       Modal.open({ title: 'Вознаграждение по сделкам', wide: true,
-        body: `<p>${this._periodCaption()}</p><p class="form-hint">Закрытые — по дате закрытия; открытые — по дате заказа. Отменённые не показаны. Суммы без НДС.</p>${section(true)}${section(false)}`,
+        body: `<p>${this._periodCaption()}</p><p class="form-hint">Оплата указывается фактически или расчётно по отсрочке; прогноз не подтверждает поступление денег. Открытые — по дате заказа. Отменённые не показаны. Суммы без НДС.</p>${section('closed')}${section('forecast')}${section('waiting')}${section('open')}`,
         footer: '<button class="btn btn-secondary" onclick="Modal.close()">Закрыть</button>' });
     } catch (err) { Toast.error(err.message); }
   },
@@ -134,6 +135,8 @@ const DashboardPage = {
       const closedCount = parseInt(kpi.closed_orders) || 0;
       const closedAmount = Number(kpi.closed_amount) || 0;
       const closedCommission = Number(kpi.closed_commission) || 0;
+      const forecastCommission = Number(kpi.forecast_commission) || 0;
+      const forecastCount = Number(kpi.forecast_commission_orders) || 0;
       const openCount = parseInt(kpi.open_orders) || 0;
       const openAmount = Number(kpi.open_amount) || 0;
       const unpaid = data.unpaid_clients || [];
@@ -198,9 +201,7 @@ const DashboardPage = {
           ${SummaryTiles.tile({
             label: 'Моё вознаграждение',
             value: SummaryTiles.money(closedCommission),
-            sub: closedAmount > 0
-              ? `${SummaryTiles.percent(closedCommission / closedAmount * 100)} от продаж`
-              : 'нет закрытых сделок',
+            sub: forecastCount > 0 ? `в том числе расчётно ${SummaryTiles.money(forecastCommission)} (${forecastCount})` : 'по датам оплаты и закрытия',
             gross: grossLine(closedCommission, commissionGross),
             rate: vatRate,
             tone: 'violet',
@@ -208,7 +209,7 @@ const DashboardPage = {
           ${SummaryTiles.tile({
             label: 'В работе',
             value: SummaryTiles.money(openAmount),
-            sub: `${openCount} ${this._plural(openCount, 'сделка', 'сделки', 'сделок')} · ещё ${SummaryTiles.money(Number(kpi.open_commission) || 0)}`,
+            sub: `${openCount} ${this._plural(openCount, 'сделка', 'сделки', 'сделок')} · вознаграждение без даты ${SummaryTiles.money(Number(kpi.open_commission) || 0)}`,
             gross: grossLine(openAmount, openGross),
             rate: vatRate,
             note: deferredNote,
@@ -547,9 +548,7 @@ const DashboardPage = {
           ${SummaryTiles.tile({
             label: 'Вознаграждение',
             value: Table.formatMoneyRaw(totalCommission),
-            sub: totalAmount > 0
-              ? `${SummaryTiles.percent(totalCommission / totalAmount * 100)} от оборота`
-              : 'нет заказов',
+            sub: 'по заказам; с отсрочкой — по оплате или расчётной дате',
             tone: 'violet',
           })}
         </div>

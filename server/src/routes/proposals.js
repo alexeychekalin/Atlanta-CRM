@@ -262,8 +262,8 @@ router.post('/:id/convert', auth, async (req, res) => {
     const orderResult = await pgClient.query(
       `INSERT INTO orders (order_number, client_id, principal_id, order_date, status, subtotal,
        commission_pct, commission_amount, total, level_markup_pct, vat_rate, vat_amount,
-       comment, created_by)
-       VALUES ($1, $2, $3, NOW(), 'new', $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+       comment, created_by, payment_delay_days)
+       VALUES ($1, $2, $3, NOW(), 'new', $4, $5, $6, $7, $8, $9, $10, $11, $12, COALESCE((SELECT payment_delay_days FROM clients WHERE id = $2), 0)) RETURNING *`,
       [orderNum, proposal.client_id, proposal.principal_id, subtotal, commPct, commissionAmount, subtotal,
        parseFloat(items[0]?.level_markup_pct) || 0, proposal.vat_rate, proposal.vat_amount,
        `Создан из КП ${proposal.proposal_number}`, req.user.id]
